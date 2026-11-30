@@ -1,0 +1,4 @@
+config.json
+.env
+*.db
+results_*.csv
