@@ -1,4 +1,6 @@
 config.json
+.venv/
+__pycache__/
 .env
 *.db
 results_*.csv
