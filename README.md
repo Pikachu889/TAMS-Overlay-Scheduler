@@ -10,9 +10,8 @@ Modern distributed applications often tunnel data through third-party HTTP/REST 
 
 **Webhook URLs are strictly confidential.** They grant direct posting access to the associated Discord channels.
 
-- Do **not** commit your actual webhook URLs to this repository.
-- Store your URLs locally in a `config.json` file.
-- Ensure `config.json` is listed in your `.gitignore`.
+- Stored webhook URLs locally in a `config.json` file.
+- `config.json` is listed in `.gitignore`.
 - A `config.example.json` is provided in the repository as a template for required fields.
 
 ## Phase 1 Status: Infrastructure & Endpoint Setup
