@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 REQUIRED_COLUMNS: frozenset[str] = frozenset(
@@ -126,24 +127,77 @@ def plot_cumulative_transfer(
     output_path: Path,
     dpi: int,
 ) -> None:
-    """Plot Cumulative MB Uploaded over Elapsed Time (s) for representative runs."""
+    """Plot every run as a faint staircase and the across-run mean prominently."""
     fig, ax = plt.subplots(figsize=(8, 4.8))
 
     for label, df, color in (
         ("Baseline Round-Robin", rr_df, "#d62728"),
         ("TAMS (Token-Aware)", tams_df, "#1f77b4"),
     ):
-        first_run_id = sorted(df["run_id"].unique())[0]
-        run_df = df[df["run_id"] == first_run_id].copy()
-        t0 = float(run_df["dispatch_time"].min())
-        ok_df = run_df[(run_df["status_code"] >= 200) & (run_df["status_code"] < 300)].sort_values(
-            "completion_time"
-        )
-        elapsed_s = [0.0] + (ok_df["completion_time"] - t0).tolist()
-        cum_mb = [0.0] + (ok_df["bytes_sent"].cumsum() / (1024.0 * 1024.0)).tolist()
-        ax.step(elapsed_s, cum_mb, where="post", label=f"{label} ({first_run_id})", color=color, linewidth=2.0)
+        trajectories: list[tuple[np.ndarray, np.ndarray]] = []
 
-    ax.set_title("Cumulative Data Transferred Over Time")
+        for _, run_df in df.groupby("run_id", sort=True):
+            t0 = float(run_df["dispatch_time"].min())
+            ok_df = run_df[
+                (run_df["status_code"] >= 200) & (run_df["status_code"] < 300)
+            ].sort_values("completion_time")
+
+            elapsed_s = np.concatenate(
+                ([0.0], (ok_df["completion_time"].to_numpy(dtype=float) - t0))
+            )
+            cumulative_mb = np.concatenate(
+                (
+                    [0.0],
+                    ok_df["bytes_sent"].to_numpy(dtype=float).cumsum()
+                    / (1024.0 * 1024.0),
+                )
+            )
+            trajectories.append((elapsed_s, cumulative_mb))
+
+            # Show run-to-run variation without allowing 20 lines to dominate.
+            ax.step(
+                elapsed_s,
+                cumulative_mb,
+                where="post",
+                color=color,
+                alpha=0.16,
+                linewidth=0.8,
+            )
+
+        # Align each run at its first dispatch. At each observed completion time,
+        # calculate the across-run mean and standard deviation of cumulative MB.
+        time_grid = np.unique(np.concatenate([times for times, _ in trajectories]))
+        run_values = []
+        for times, values in trajectories:
+            indices = np.maximum(0, np.searchsorted(times, time_grid, side="right") - 1)
+            run_values.append(values[indices])
+        cumulative_matrix = np.vstack(run_values)
+        mean_mb = cumulative_matrix.mean(axis=0)
+        std_mb = (
+            cumulative_matrix.std(axis=0, ddof=1)
+            if len(trajectories) > 1
+            else np.zeros_like(mean_mb)
+        )
+
+        ax.fill_between(
+            time_grid,
+            np.maximum(0.0, mean_mb - std_mb),
+            mean_mb + std_mb,
+            step="post",
+            color=color,
+            alpha=0.10,
+            linewidth=0,
+        )
+        ax.step(
+            time_grid,
+            mean_mb,
+            where="post",
+            label=f"{label} mean ({len(trajectories)} runs)",
+            color=color,
+            linewidth=2.4,
+        )
+
+    ax.set_title("Cumulative Data Transferred Over Time (All Runs)")
     ax.set_xlabel("Elapsed Time (s)")
     ax.set_ylabel("Cumulative Data Uploaded (MB)")
     ax.grid(True, linestyle="--", alpha=0.4)
