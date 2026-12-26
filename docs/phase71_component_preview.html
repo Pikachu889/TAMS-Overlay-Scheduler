@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-design="adaptive">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adaptive Studio · Component Preview</title>
+  <script src="../src/tams/ui_shared.js"></script>
+  <script>
+    const setPreviewTheme = TamsShared.initializeTheme('tams-preview-theme', 'system');
+  </script>
+  <link rel="stylesheet" href="../src/tams/ui_theme.css">
+  <style>
+    .preview { max-width: 1060px; margin: auto; padding: var(--space-6) var(--space-5); }
+    .preview-top { gap: var(--space-4); margin-bottom: var(--space-5); }
+    .preview-top h1 { font-size: var(--text-lg); }
+    .preview-top label, .preview-filters label { margin: 0; }
+    .preview-top select, .preview-filters select { width: auto; }
+    .preview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: var(--space-4); align-items: start; }
+    .preview-grid .card { margin: 0; }
+    .preview-title, .preview-filters, .preview-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+    .preview-filters { margin: var(--space-4) 0; }
+    .preview-filters input { flex: 1 1 10rem; width: auto; }
+    .preview-files { display: grid; gap: var(--space-2); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
+    .preview-file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); }
+    .preview-file strong { display: block; overflow-wrap: anywhere; }
+    .preview-files.is-compact .preview-file { padding-block: var(--space-1); }
+    .preview-files.is-compact .preview-file-type { width: 32px; height: 32px; }
+    .preview-file-type { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--selected-ink); font-size: var(--text-xs); font-weight: 700; }
+    .preview-stack { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+    .preview-stack .studio-actions { align-items: start; }
+    .preview-examples label { margin: 0; }
+    .preview-examples h3 { font-size: var(--text-base); margin: 0; }
+    .preview-examples .stub-loading { min-inline-size: 6.5rem; }
+    .studio-dialog .studio-actions { justify-content: flex-end; margin-top: var(--space-4); }
+    .studio-dialog p { margin-bottom: 0; }
+    :is(#libraryNotice, #demoFeedback):empty { display: none; }
+    @media (max-width: 720px) { .preview-grid { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 420px) {
+      .preview { padding: var(--space-4) var(--space-3); }
+      .preview .card { padding: var(--space-4); }
+      .preview-file .studio-actions { grid-column: 2; }
+    }
+  </style>
+</head>
+<body>
+  <main class="preview">
+    <header class="preview-top">
+      <div>
+        <h1>Adaptive Studio</h1>
+        <p class="studio-caption">Component preview with synthetic files</p>
+      </div>
+      <div class="studio-actions">
+        <label for="previewTheme">Theme</label>
+        <select id="previewTheme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </header>
+
+    <div class="preview-grid">
+      <section class="card" aria-labelledby="libraryHeading">
+        <div class="preview-title">
+          <div>
+            <h2 class="studio-heading" id="libraryHeading">File Library</h2>
+            <p class="studio-caption">Find and download your saved files.</p>
+          </div>
+          <button type="button" id="previewUpload">Upload</button>
+        </div>
+        <div class="preview-filters">
+          <label class="sr-only" for="previewSearch">Search files</label>
+          <input type="text" id="previewSearch" placeholder="Search files">
+          <div class="studio-actions">
+            <label for="previewState">Preview state</label>
+            <select id="previewState">
+              <option value="ready">Ready</option>
+              <option value="empty">Empty</option>
+              <option value="loading">Loading</option>
+              <option value="partial">Partial results</option>
+              <option value="failed">Failed</option>
+              <option value="recovered">Recovered</option>
+            </select>
+          </div>
+        </div>
+        <div class="studio-segments" id="librarySegments" role="tablist" aria-label="File groups">
+          <button type="button" id="tabAll" role="tab" aria-selected="true" aria-controls="panelAll">All files</button>
+          <button type="button" id="tabFavorites" role="tab" aria-selected="false" aria-controls="panelFavorites" tabindex="-1">Favorites</button>
+        </div>
+        <p class="studio-notice" id="libraryNotice" role="status"></p>
+        <button type="button" id="retryLibrary" class="sec" hidden>Retry</button>
+        <div id="panelAll" role="tabpanel" aria-labelledby="tabAll" tabindex="0">
+          <ul class="preview-files"></ul>
+        </div>
+        <div id="panelFavorites" role="tabpanel" aria-labelledby="tabFavorites" tabindex="0" hidden>
+          <ul class="preview-files"></ul>
+          <p class="studio-caption" id="favoriteEmpty" hidden>No matching favorites.</p>
+        </div>
+        <p class="studio-notice" id="demoFeedback" role="status"></p>
+      </section>
+
+      <section class="card preview-examples" aria-labelledby="componentsHeading">
+        <h2 class="studio-heading" id="componentsHeading">Components</h2>
+        <div class="preview-stack">
+          <h3>Buttons and input</h3>
+          <div class="studio-actions">
+            <button type="button" class="sec stub-loading" aria-busy="true" disabled>Saving…</button>
+            <button type="button" class="sec" disabled>Unavailable</button>
+          </div>
+          <div>
+            <label for="sampleTitle">File name</label>
+            <input type="text" id="sampleTitle" aria-invalid="true" aria-describedby="titleError">
+            <p class="studio-caption" id="titleError">Enter a file name.</p>
+          </div>
+
+          <h3>Toggle and menu</h3>
+          <label class="studio-toggle">
+            <input type="checkbox" role="switch" id="previewCompact">
+            Compact file rows
+          </label>
+          <details class="studio-menu" id="exampleMenu">
+            <summary>Preview actions</summary>
+            <div class="studio-menu-list">
+              <button type="button" class="ghost" data-preview-state="loading">Show loading</button>
+              <button type="button" class="ghost" data-preview-state="failed">Show failure</button>
+              <button type="button" class="ghost" data-preview-state="recovered">Show recovery</button>
+            </div>
+          </details>
+
+          <h3>Progress</h3>
+          <div class="preview-status">
+            <label for="progressExample">Uploading sample</label>
+            <span class="studio-caption studio-metric">68%</span>
+          </div>
+          <progress class="studio-progress" id="progressExample" value="68" max="100"></progress>
+          <label for="progressUnknown">Waiting for an estimate</label>
+          <progress class="studio-progress" id="progressUnknown"></progress>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog class="studio-dialog" id="previewDialog" aria-labelledby="dialogTitle" aria-describedby="dialogBody">
+    <h2 class="studio-heading" id="dialogTitle"></h2>
+    <p id="dialogBody"></p>
+    <form method="dialog" class="studio-actions">
+      <button type="submit" class="sec" value="cancel" autofocus>Cancel</button>
+      <button type="submit" value="confirm" id="dialogConfirm"></button>
+    </form>
+  </dialog>
+
+  <template id="fileExample">
+    <li class="preview-file">
+      <span class="preview-file-type" aria-hidden="true"></span>
+      <div>
+        <strong></strong>
+        <span class="studio-caption studio-metric"></span>
+      </div>
+      <div class="studio-actions">
+        <button type="button" class="sec favorite" aria-pressed="false">Favorite</button>
+        <button type="button" class="download">Download</button>
+      </div>
+    </li>
+  </template>
+
+  <script>
+    const files = [
+      { name: 'Field notes.pdf', type: 'PDF', size: '2.4 MB', state: 'Verified', favorite: true },
+      { name: 'Transfer measurements.csv', type: 'CSV', size: '184 KB', state: 'Verified', favorite: false },
+      { name: 'Network workshop reference image with an extended filename.png', type: 'PNG', size: '6.8 MB', state: 'Availability unknown', favorite: false },
+    ];
+    const themeSelect = document.getElementById('previewTheme');
+    const stateSelect = document.getElementById('previewState');
+    const search = document.getElementById('previewSearch');
+    const notice = document.getElementById('libraryNotice');
+    const retry = document.getElementById('retryLibrary');
+    const favoriteEmpty = document.getElementById('favoriteEmpty');
+    const feedback = document.getElementById('demoFeedback');
+    const template = document.getElementById('fileExample');
+    const dialog = document.getElementById('previewDialog');
+    const menu = document.getElementById('exampleMenu');
+
+    themeSelect.value = document.documentElement.dataset.themePreference;
+    themeSelect.addEventListener('change', () => setPreviewTheme(themeSelect.value));
+    TamsShared.bindSegmentedTabs(document.getElementById('librarySegments'));
+
+    function showDialog(title, message, action) {
+      document.getElementById('dialogTitle').textContent = title;
+      document.getElementById('dialogBody').textContent = message;
+      document.getElementById('dialogConfirm').textContent = action;
+      dialog.returnValue = '';
+      dialog.showModal();
+    }
+
+    for (const file of files) {
+      file.rows = ['panelAll', 'panelFavorites'].map(panel => {
+        const row = template.content.firstElementChild.cloneNode(true);
+        row.querySelector('.preview-file-type').textContent = file.type;
+        row.querySelector('strong').textContent = file.name;
+        row.querySelector('.studio-metric').textContent = `${file.size} · ${file.state}`;
+        const favorite = row.querySelector('.favorite');
+        favorite.setAttribute('aria-label', `Favorite ${file.name}`);
+        favorite.addEventListener('click', () => {
+          file.favorite = !file.favorite;
+          if (panel === 'panelFavorites' && !file.favorite) {
+            document.getElementById(panel).focus();
+          }
+          renderLibrary();
+        });
+        const download = row.querySelector('.download');
+        download.disabled = file.state !== 'Verified';
+        download.setAttribute('aria-label', `Download ${file.name}`);
+        download.addEventListener('click', () => showDialog(file.name, 'Run a sample download to see the confirmation state.', 'Run sample'));
+        document.querySelector(`#${panel} ul`).append(row);
+        return row;
+      });
+    }
+
+    function renderLibrary() {
+      const state = stateSelect.value;
+      const query = search.value.trim().toLowerCase();
+      const showRows = ['ready', 'partial', 'recovered'].includes(state);
+      let visible = 0;
+      let favorites = 0;
+      for (const [index, file] of files.entries()) {
+        const show = showRows && file.name.toLowerCase().includes(query) && (state !== 'partial' || index < 2);
+        file.rows[0].hidden = !show;
+        file.rows[1].hidden = !show || !file.favorite;
+        for (const row of file.rows) {
+          row.querySelector('.favorite').setAttribute('aria-pressed', String(file.favorite));
+        }
+        visible += Number(show);
+        favorites += Number(show && file.favorite);
+      }
+      const message = {
+        empty: 'No files saved yet. Choose Upload to get started.',
+        loading: 'Loading sample files…',
+        partial: 'Some sample files are unavailable.',
+        failed: 'Couldn’t load sample files.',
+        recovered: 'Library loaded after retry.',
+      }[state];
+      notice.textContent = message || (visible ? '' : 'No files match your search.');
+      notice.dataset.tone = { partial: 'warning', failed: 'error', recovered: 'success' }[state] || '';
+      favoriteEmpty.hidden = !showRows || favorites > 0;
+      retry.hidden = !['partial', 'failed'].includes(state);
+    }
+
+    function setLibraryState(state) {
+      stateSelect.value = state;
+      renderLibrary();
+    }
+
+    stateSelect.addEventListener('change', renderLibrary);
+    search.addEventListener('input', renderLibrary);
+    retry.addEventListener('click', () => {
+      stateSelect.focus();
+      setLibraryState('recovered');
+    });
+    document.getElementById('previewUpload').addEventListener('click', () => {
+      showDialog('Upload sample', 'See the confirmation state using a synthetic file.', 'Run sample');
+    });
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue === 'confirm') {
+        feedback.dataset.tone = 'success';
+        feedback.textContent = 'Sample action completed.';
+      }
+    });
+    const title = document.getElementById('sampleTitle');
+    title.addEventListener('input', () => {
+      const invalid = !title.value.trim();
+      title.setAttribute('aria-invalid', String(invalid));
+      document.getElementById('titleError').hidden = !invalid;
+    });
+    document.getElementById('previewCompact').addEventListener('change', event => {
+      document.querySelectorAll('.preview-files').forEach(list => {
+        list.classList.toggle('is-compact', event.target.checked);
+      });
+    });
+
+    function closeMenu() {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+    menu.addEventListener('click', event => {
+      const state = event.target.dataset.previewState;
+      if (!state) return;
+      setLibraryState(state);
+      closeMenu();
+    });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && menu.open) {
+        event.preventDefault();
+        closeMenu();
+      }
+    });
+    renderLibrary();
+  </script>
+</body>
+</html>

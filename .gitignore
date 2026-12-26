@@ -3,4 +3,9 @@ config.json
 __pycache__/
 .env
 *.db
+*.db-journal
 results_*.csv
+tams_ui_runs/
+tams_settings.json
+demo-workspace/
+dist/

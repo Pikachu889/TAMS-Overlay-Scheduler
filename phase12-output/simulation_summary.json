@@ -1,0 +1,490 @@
+{
+  "mode": "simulated",
+  "repeats_per_scenario": 3,
+  "workloads": {
+    "balanced_no_429": "6 healthy routes (3 Discord 8 MiB cap + 3 Telegram 15 MiB cap), zero 429s",
+    "asymmetric_per_dest_429": "Discord tams-test-1 returns per-destination 429 (retry_after=0.18s) on bursts",
+    "provider_global_cooldown": "Telegram enforces shared GLOBAL 429 cooldown (retry_after=0.20s) across 3 chats",
+    "mixed_caps_and_headerless_r2": "Discord (reports X-RateLimit-*) + R2 (omits quota headers) with 8 chunks"
+  },
+  "summary": [
+    {
+      "mode": "simulated",
+      "workload": "asymmetric_per_dest_429",
+      "policy": "rr",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.5334,
+        "std": 0.0374,
+        "min": 0.4908,
+        "max": 0.5604
+      },
+      "download_duration_s": {
+        "mean": 0.1746,
+        "std": 0.0623,
+        "min": 0.1174,
+        "max": 0.2409
+      },
+      "total_duration_s": {
+        "mean": 0.708,
+        "std": 0.0718,
+        "min": 0.6563,
+        "max": 0.79
+      },
+      "upload_mbps": {
+        "mean": 15.78,
+        "std": 1.145,
+        "min": 14.97,
+        "max": 17.09
+      },
+      "http_429s": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3.0,
+        "max": 3.0
+      },
+      "reroutes": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3.0,
+        "max": 3.0
+      },
+      "availability_pct": {
+        "mean": 72.73,
+        "std": 0.0,
+        "min": 72.73,
+        "max": 72.73
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "asymmetric_per_dest_429",
+      "policy": "tams",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.1864,
+        "std": 0.0323,
+        "min": 0.1614,
+        "max": 0.2229
+      },
+      "download_duration_s": {
+        "mean": 0.1473,
+        "std": 0.032,
+        "min": 0.1141,
+        "max": 0.178
+      },
+      "total_duration_s": {
+        "mean": 0.3337,
+        "std": 0.0422,
+        "min": 0.2889,
+        "max": 0.3727
+      },
+      "upload_mbps": {
+        "mean": 45.87,
+        "std": 7.3986,
+        "min": 37.64,
+        "max": 51.97
+      },
+      "http_429s": {
+        "mean": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "reroutes": {
+        "mean": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "availability_pct": {
+        "mean": 88.89,
+        "std": 0.0,
+        "min": 88.89,
+        "max": 88.89
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "balanced_no_429",
+      "policy": "rr",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.1737,
+        "std": 0.0231,
+        "min": 0.1522,
+        "max": 0.1982
+      },
+      "download_duration_s": {
+        "mean": 0.1144,
+        "std": 0.0196,
+        "min": 0.0975,
+        "max": 0.1358
+      },
+      "total_duration_s": {
+        "mean": 0.2881,
+        "std": 0.0426,
+        "min": 0.2498,
+        "max": 0.334
+      },
+      "upload_mbps": {
+        "mean": 48.85,
+        "std": 6.3993,
+        "min": 42.32,
+        "max": 55.11
+      },
+      "http_429s": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "reroutes": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "availability_pct": {
+        "mean": 100.0,
+        "std": 0.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "balanced_no_429",
+      "policy": "tams",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.2332,
+        "std": 0.068,
+        "min": 0.1847,
+        "max": 0.3109
+      },
+      "download_duration_s": {
+        "mean": 0.1562,
+        "std": 0.0583,
+        "min": 0.1208,
+        "max": 0.2235
+      },
+      "total_duration_s": {
+        "mean": 0.3894,
+        "std": 0.1259,
+        "min": 0.3089,
+        "max": 0.5344
+      },
+      "upload_mbps": {
+        "mean": 37.8367,
+        "std": 9.6437,
+        "min": 26.98,
+        "max": 45.41
+      },
+      "http_429s": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "reroutes": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "availability_pct": {
+        "mean": 100.0,
+        "std": 0.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "mixed_caps_and_headerless_r2",
+      "policy": "rr",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.2389,
+        "std": 0.0373,
+        "min": 0.205,
+        "max": 0.2789
+      },
+      "download_duration_s": {
+        "mean": 0.1729,
+        "std": 0.043,
+        "min": 0.1261,
+        "max": 0.2107
+      },
+      "total_duration_s": {
+        "mean": 0.4119,
+        "std": 0.0289,
+        "min": 0.387,
+        "max": 0.4436
+      },
+      "upload_mbps": {
+        "mean": 35.6767,
+        "std": 5.4331,
+        "min": 30.08,
+        "max": 40.93
+      },
+      "http_429s": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "reroutes": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "availability_pct": {
+        "mean": 100.0,
+        "std": 0.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "mixed_caps_and_headerless_r2",
+      "policy": "tams",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.2014,
+        "std": 0.0135,
+        "min": 0.1914,
+        "max": 0.2168
+      },
+      "download_duration_s": {
+        "mean": 0.1542,
+        "std": 0.035,
+        "min": 0.1161,
+        "max": 0.1849
+      },
+      "total_duration_s": {
+        "mean": 0.3556,
+        "std": 0.0377,
+        "min": 0.3121,
+        "max": 0.3785
+      },
+      "upload_mbps": {
+        "mean": 41.7767,
+        "std": 2.7213,
+        "min": 38.69,
+        "max": 43.83
+      },
+      "http_429s": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "reroutes": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "availability_pct": {
+        "mean": 100.0,
+        "std": 0.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "provider_global_cooldown",
+      "policy": "rr",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.4254,
+        "std": 0.0389,
+        "min": 0.3811,
+        "max": 0.454
+      },
+      "download_duration_s": {
+        "mean": 0.1335,
+        "std": 0.0063,
+        "min": 0.1284,
+        "max": 0.1406
+      },
+      "total_duration_s": {
+        "mean": 0.5589,
+        "std": 0.0326,
+        "min": 0.5217,
+        "max": 0.5824
+      },
+      "upload_mbps": {
+        "mean": 19.8367,
+        "std": 1.9014,
+        "min": 18.48,
+        "max": 22.01
+      },
+      "http_429s": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3.0,
+        "max": 3.0
+      },
+      "reroutes": {
+        "mean": 3.0,
+        "std": 0.0,
+        "min": 3.0,
+        "max": 3.0
+      },
+      "availability_pct": {
+        "mean": 72.73,
+        "std": 0.0,
+        "min": 72.73,
+        "max": 72.73
+      },
+      "all_sha_verified": true
+    },
+    {
+      "mode": "simulated",
+      "workload": "provider_global_cooldown",
+      "policy": "tams",
+      "n": 3,
+      "upload_duration_s": {
+        "mean": 0.2007,
+        "std": 0.027,
+        "min": 0.1709,
+        "max": 0.2236
+      },
+      "download_duration_s": {
+        "mean": 0.1703,
+        "std": 0.0681,
+        "min": 0.1016,
+        "max": 0.2377
+      },
+      "total_duration_s": {
+        "mean": 0.371,
+        "std": 0.0539,
+        "min": 0.3092,
+        "max": 0.4086
+      },
+      "upload_mbps": {
+        "mean": 42.34,
+        "std": 6.0312,
+        "min": 37.51,
+        "max": 49.1
+      },
+      "http_429s": {
+        "mean": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "reroutes": {
+        "mean": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "availability_pct": {
+        "mean": 88.89,
+        "std": 0.0,
+        "min": 88.89,
+        "max": 88.89
+      },
+      "all_sha_verified": true
+    }
+  ],
+  "saved_live_references": {
+    "phase4_live_discord_10run": [
+      {
+        "scheduler": "baseline_rr",
+        "runs": "10",
+        "goodput_mean_mbps": "9.573406160737436",
+        "goodput_std_mbps": "0.5269537389526979",
+        "penalty_rate_mean_pct": "0.0",
+        "penalty_rate_std_pct": "0.0",
+        "transfer_time_mean_s": "21.974692702293396",
+        "transfer_time_std_s": "1.3872067970728692"
+      },
+      {
+        "scheduler": "tams",
+        "runs": "10",
+        "goodput_mean_mbps": "9.513084111339378",
+        "goodput_std_mbps": "0.5142755033052799",
+        "penalty_rate_mean_pct": "0.9653092006033182",
+        "penalty_rate_std_pct": "1.636807713332599",
+        "transfer_time_mean_s": "22.108425188064576",
+        "transfer_time_std_s": "1.307015453226391"
+      }
+    ],
+    "phase8_live_runs": [
+      {
+        "case_id": "live_small_txt",
+        "mode": "live",
+        "policy": "tams",
+        "filename": "notes.txt",
+        "size_bytes": 62900,
+        "chunk_size_bytes": 32768,
+        "chunks": 2,
+        "bytes_uploaded": 62900,
+        "bytes_downloaded": 62900,
+        "bytes_verified": 62900,
+        "duration_s": 3.16,
+        "upload_mbps": 0.31,
+        "http_429s": 0,
+        "reroutes": 0,
+        "resumed": false,
+        "sha_verified": true,
+        "providers": "{\"discord\": 2}",
+        "notes": "varied format (.txt) live"
+      },
+      {
+        "case_id": "live_boundary_1mib",
+        "mode": "live",
+        "policy": "tams",
+        "filename": "boundary_1mib.bin",
+        "size_bytes": 1048576,
+        "chunk_size_bytes": 262144,
+        "chunks": 4,
+        "bytes_uploaded": 1048576,
+        "bytes_downloaded": 1048576,
+        "bytes_verified": 1048576,
+        "duration_s": 2.653,
+        "upload_mbps": 6.53,
+        "http_429s": 0,
+        "reroutes": 0,
+        "resumed": false,
+        "sha_verified": true,
+        "providers": "{\"discord\": 3, \"r2\": 1}",
+        "notes": "exact 4x256 KiB boundary live"
+      },
+      {
+        "case_id": "live_headline_12mib_resume",
+        "mode": "live",
+        "policy": "tams",
+        "filename": "headline_demo_12mib.zip",
+        "size_bytes": 12582912,
+        "chunk_size_bytes": 524288,
+        "chunks": 24,
+        "bytes_uploaded": 12582912,
+        "bytes_downloaded": 12582912,
+        "bytes_verified": 12582912,
+        "duration_s": 17.166,
+        "upload_mbps": 12.21,
+        "http_429s": 0,
+        "reroutes": 0,
+        "resumed": true,
+        "sha_verified": true,
+        "providers": "{\"discord\": 22, \"r2\": 2}",
+        "notes": "HEADLINE: 12 MiB dual-provider (Discord+R2) interrupted at 10/24 chunks & resumed"
+      }
+    ]
+  }
+}

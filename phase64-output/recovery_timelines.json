@@ -1,0 +1,575 @@
+{
+  "mode": "simulated",
+  "seed": 6401,
+  "scenarios": [
+    "sudden_slowdown",
+    "temporary_outage",
+    "route_recovery"
+  ],
+  "policies": [
+    "rr",
+    "tams_original",
+    "tams_adaptive"
+  ],
+  "timelines": {
+    "sudden_slowdown": {
+      "rr": [
+        {
+          "t": 0.265,
+          "cum_bytes": 2097152.0,
+          "goodput_mbps": 63.378
+        },
+        {
+          "t": 0.524,
+          "cum_bytes": 3145728.0,
+          "goodput_mbps": 47.987
+        },
+        {
+          "t": 0.784,
+          "cum_bytes": 5242880.0,
+          "goodput_mbps": 53.492
+        },
+        {
+          "t": 1.129,
+          "cum_bytes": 6291456.0,
+          "goodput_mbps": 44.594
+        },
+        {
+          "t": 1.433,
+          "cum_bytes": 7340032.0,
+          "goodput_mbps": 40.969
+        },
+        {
+          "t": 1.928,
+          "cum_bytes": 8388608.0,
+          "goodput_mbps": 34.807
+        },
+        {
+          "t": 2.585,
+          "cum_bytes": 8388608.0,
+          "goodput_mbps": 25.965
+        },
+        {
+          "t": 2.864,
+          "cum_bytes": 9437184.0,
+          "goodput_mbps": 26.358
+        },
+        {
+          "t": 3.324,
+          "cum_bytes": 9961472.0,
+          "goodput_mbps": 23.975
+        },
+        {
+          "t": 4.666,
+          "cum_bytes": 9961472.0,
+          "goodput_mbps": 17.078
+        },
+        {
+          "t": 4.946,
+          "cum_bytes": 11010048.0,
+          "goodput_mbps": 17.808
+        },
+        {
+          "t": 5.216,
+          "cum_bytes": 11534336.0,
+          "goodput_mbps": 17.691
+        },
+        {
+          "t": 5.495,
+          "cum_bytes": 12582912.0,
+          "goodput_mbps": 18.317
+        },
+        {
+          "t": 5.955,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 17.608
+        },
+        {
+          "t": 6.327,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 16.574
+        },
+        {
+          "t": 6.606,
+          "cum_bytes": 14155776.0,
+          "goodput_mbps": 17.142
+        },
+        {
+          "t": 8.151,
+          "cum_bytes": 14680064.0,
+          "goodput_mbps": 14.408
+        },
+        {
+          "t": 8.426,
+          "cum_bytes": 15204352.0,
+          "goodput_mbps": 14.436
+        }
+      ],
+      "tams_original": [
+        {
+          "t": 0.28,
+          "cum_bytes": 2097152.0,
+          "goodput_mbps": 59.98
+        },
+        {
+          "t": 0.537,
+          "cum_bytes": 4194304.0,
+          "goodput_mbps": 62.496
+        },
+        {
+          "t": 0.8,
+          "cum_bytes": 6815744.0,
+          "goodput_mbps": 68.157
+        },
+        {
+          "t": 1.224,
+          "cum_bytes": 7864320.0,
+          "goodput_mbps": 51.419
+        },
+        {
+          "t": 1.503,
+          "cum_bytes": 9961472.0,
+          "goodput_mbps": 53.012
+        },
+        {
+          "t": 1.936,
+          "cum_bytes": 11534336.0,
+          "goodput_mbps": 47.668
+        },
+        {
+          "t": 2.202,
+          "cum_bytes": 12582912.0,
+          "goodput_mbps": 45.705
+        },
+        {
+          "t": 2.482,
+          "cum_bytes": 14680064.0,
+          "goodput_mbps": 47.314
+        },
+        {
+          "t": 3.246,
+          "cum_bytes": 15204352.0,
+          "goodput_mbps": 37.467
+        }
+      ],
+      "tams_adaptive": [
+        {
+          "t": 0.265,
+          "cum_bytes": 2097152.0,
+          "goodput_mbps": 63.378
+        },
+        {
+          "t": 0.532,
+          "cum_bytes": 4194304.0,
+          "goodput_mbps": 63.083
+        },
+        {
+          "t": 0.8,
+          "cum_bytes": 6291456.0,
+          "goodput_mbps": 62.915
+        },
+        {
+          "t": 1.123,
+          "cum_bytes": 6815744.0,
+          "goodput_mbps": 48.558
+        },
+        {
+          "t": 1.618,
+          "cum_bytes": 7864320.0,
+          "goodput_mbps": 38.893
+        },
+        {
+          "t": 3.316,
+          "cum_bytes": 7864320.0,
+          "goodput_mbps": 18.974
+        },
+        {
+          "t": 3.596,
+          "cum_bytes": 8912896.0,
+          "goodput_mbps": 19.831
+        },
+        {
+          "t": 4.055,
+          "cum_bytes": 9437184.0,
+          "goodput_mbps": 18.617
+        },
+        {
+          "t": 4.582,
+          "cum_bytes": 9437184.0,
+          "goodput_mbps": 16.477
+        },
+        {
+          "t": 4.862,
+          "cum_bytes": 10485760.0,
+          "goodput_mbps": 17.254
+        },
+        {
+          "t": 5.225,
+          "cum_bytes": 11534336.0,
+          "goodput_mbps": 17.659
+        },
+        {
+          "t": 5.505,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 19.047
+        },
+        {
+          "t": 5.806,
+          "cum_bytes": 14155776.0,
+          "goodput_mbps": 19.506
+        }
+      ]
+    },
+    "temporary_outage": {
+      "rr": [
+        {
+          "t": 0.302,
+          "cum_bytes": 524288.0,
+          "goodput_mbps": 13.882
+        },
+        {
+          "t": 0.6,
+          "cum_bytes": 2621440.0,
+          "goodput_mbps": 34.953
+        },
+        {
+          "t": 0.866,
+          "cum_bytes": 3670016.0,
+          "goodput_mbps": 33.886
+        },
+        {
+          "t": 1.169,
+          "cum_bytes": 4718592.0,
+          "goodput_mbps": 32.303
+        },
+        {
+          "t": 1.5,
+          "cum_bytes": 5767168.0,
+          "goodput_mbps": 30.751
+        },
+        {
+          "t": 1.769,
+          "cum_bytes": 6291456.0,
+          "goodput_mbps": 28.459
+        },
+        {
+          "t": 2.038,
+          "cum_bytes": 6815744.0,
+          "goodput_mbps": 26.756
+        },
+        {
+          "t": 2.397,
+          "cum_bytes": 7340032.0,
+          "goodput_mbps": 24.498
+        },
+        {
+          "t": 2.771,
+          "cum_bytes": 9437184.0,
+          "goodput_mbps": 27.245
+        },
+        {
+          "t": 3.117,
+          "cum_bytes": 11534336.0,
+          "goodput_mbps": 29.601
+        },
+        {
+          "t": 3.419,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 30.665
+        }
+      ],
+      "tams_original": [
+        {
+          "t": 0.302,
+          "cum_bytes": 524288.0,
+          "goodput_mbps": 13.882
+        },
+        {
+          "t": 0.6,
+          "cum_bytes": 2621440.0,
+          "goodput_mbps": 34.953
+        },
+        {
+          "t": 0.906,
+          "cum_bytes": 3670016.0,
+          "goodput_mbps": 32.391
+        },
+        {
+          "t": 1.169,
+          "cum_bytes": 4194304.0,
+          "goodput_mbps": 28.714
+        },
+        {
+          "t": 1.511,
+          "cum_bytes": 5767168.0,
+          "goodput_mbps": 30.54
+        },
+        {
+          "t": 1.773,
+          "cum_bytes": 7340032.0,
+          "goodput_mbps": 33.122
+        },
+        {
+          "t": 2.075,
+          "cum_bytes": 7864320.0,
+          "goodput_mbps": 30.32
+        },
+        {
+          "t": 2.337,
+          "cum_bytes": 9961472.0,
+          "goodput_mbps": 34.098
+        },
+        {
+          "t": 2.599,
+          "cum_bytes": 11534336.0,
+          "goodput_mbps": 35.5
+        },
+        {
+          "t": 2.855,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 36.723
+        }
+      ],
+      "tams_adaptive": [
+        {
+          "t": 0.302,
+          "cum_bytes": 524288.0,
+          "goodput_mbps": 13.882
+        },
+        {
+          "t": 0.6,
+          "cum_bytes": 2621440.0,
+          "goodput_mbps": 34.953
+        },
+        {
+          "t": 0.906,
+          "cum_bytes": 3670016.0,
+          "goodput_mbps": 32.391
+        },
+        {
+          "t": 1.159,
+          "cum_bytes": 4194304.0,
+          "goodput_mbps": 28.962
+        },
+        {
+          "t": 1.471,
+          "cum_bytes": 5242880.0,
+          "goodput_mbps": 28.519
+        },
+        {
+          "t": 1.973,
+          "cum_bytes": 6815744.0,
+          "goodput_mbps": 27.638
+        },
+        {
+          "t": 2.223,
+          "cum_bytes": 8388608.0,
+          "goodput_mbps": 30.19
+        },
+        {
+          "t": 2.485,
+          "cum_bytes": 8912896.0,
+          "goodput_mbps": 28.693
+        },
+        {
+          "t": 2.787,
+          "cum_bytes": 11010048.0,
+          "goodput_mbps": 31.602
+        },
+        {
+          "t": 3.135,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 33.451
+        }
+      ]
+    },
+    "route_recovery": {
+      "rr": [
+        {
+          "t": 0.307,
+          "cum_bytes": 1048576.0,
+          "goodput_mbps": 27.312
+        },
+        {
+          "t": 0.605,
+          "cum_bytes": 2621440.0,
+          "goodput_mbps": 34.674
+        },
+        {
+          "t": 0.876,
+          "cum_bytes": 4194304.0,
+          "goodput_mbps": 38.285
+        },
+        {
+          "t": 1.139,
+          "cum_bytes": 4718592.0,
+          "goodput_mbps": 33.154
+        },
+        {
+          "t": 1.526,
+          "cum_bytes": 5767168.0,
+          "goodput_mbps": 30.229
+        },
+        {
+          "t": 1.833,
+          "cum_bytes": 6291456.0,
+          "goodput_mbps": 27.453
+        },
+        {
+          "t": 2.092,
+          "cum_bytes": 7340032.0,
+          "goodput_mbps": 28.075
+        },
+        {
+          "t": 2.399,
+          "cum_bytes": 8912896.0,
+          "goodput_mbps": 29.718
+        },
+        {
+          "t": 2.663,
+          "cum_bytes": 10485760.0,
+          "goodput_mbps": 31.505
+        },
+        {
+          "t": 2.924,
+          "cum_bytes": 12058624.0,
+          "goodput_mbps": 32.992
+        },
+        {
+          "t": 3.184,
+          "cum_bytes": 13631488.0,
+          "goodput_mbps": 34.247
+        },
+        {
+          "t": 3.445,
+          "cum_bytes": 15204352.0,
+          "goodput_mbps": 35.313
+        },
+        {
+          "t": 3.705,
+          "cum_bytes": 16777216.0,
+          "goodput_mbps": 36.228
+        },
+        {
+          "t": 3.965,
+          "cum_bytes": 18350080.0,
+          "goodput_mbps": 37.024
+        },
+        {
+          "t": 4.28,
+          "cum_bytes": 20447232.0,
+          "goodput_mbps": 38.215
+        }
+      ],
+      "tams_original": [
+        {
+          "t": 0.257,
+          "cum_bytes": 1572864.0,
+          "goodput_mbps": 49.036
+        },
+        {
+          "t": 0.614,
+          "cum_bytes": 4194304.0,
+          "goodput_mbps": 54.623
+        },
+        {
+          "t": 0.921,
+          "cum_bytes": 5242880.0,
+          "goodput_mbps": 45.519
+        },
+        {
+          "t": 1.229,
+          "cum_bytes": 6291456.0,
+          "goodput_mbps": 40.967
+        },
+        {
+          "t": 1.536,
+          "cum_bytes": 7340032.0,
+          "goodput_mbps": 38.236
+        },
+        {
+          "t": 1.843,
+          "cum_bytes": 8912896.0,
+          "goodput_mbps": 38.691
+        },
+        {
+          "t": 2.146,
+          "cum_bytes": 10485760.0,
+          "goodput_mbps": 39.093
+        },
+        {
+          "t": 2.402,
+          "cum_bytes": 13631488.0,
+          "goodput_mbps": 45.392
+        },
+        {
+          "t": 2.71,
+          "cum_bytes": 16252928.0,
+          "goodput_mbps": 47.987
+        },
+        {
+          "t": 2.966,
+          "cum_bytes": 19398656.0,
+          "goodput_mbps": 52.319
+        }
+      ],
+      "tams_adaptive": [
+        {
+          "t": 0.257,
+          "cum_bytes": 1572864.0,
+          "goodput_mbps": 49.036
+        },
+        {
+          "t": 0.725,
+          "cum_bytes": 3145728.0,
+          "goodput_mbps": 34.71
+        },
+        {
+          "t": 1.032,
+          "cum_bytes": 4718592.0,
+          "goodput_mbps": 36.572
+        },
+        {
+          "t": 1.402,
+          "cum_bytes": 5767168.0,
+          "goodput_mbps": 32.904
+        },
+        {
+          "t": 2.0,
+          "cum_bytes": 5767168.0,
+          "goodput_mbps": 23.069
+        },
+        {
+          "t": 2.305,
+          "cum_bytes": 7864320.0,
+          "goodput_mbps": 27.296
+        },
+        {
+          "t": 2.563,
+          "cum_bytes": 11010048.0,
+          "goodput_mbps": 34.371
+        },
+        {
+          "t": 2.818,
+          "cum_bytes": 13107200.0,
+          "goodput_mbps": 37.21
+        },
+        {
+          "t": 3.07,
+          "cum_bytes": 15204352.0,
+          "goodput_mbps": 39.624
+        },
+        {
+          "t": 3.342,
+          "cum_bytes": 17825792.0,
+          "goodput_mbps": 42.668
+        },
+        {
+          "t": 3.684,
+          "cum_bytes": 20447232.0,
+          "goodput_mbps": 44.402
+        }
+      ]
+    }
+  }
+}

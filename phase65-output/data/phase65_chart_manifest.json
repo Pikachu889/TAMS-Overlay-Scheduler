@@ -1,0 +1,194 @@
+{
+  "schema_version": "1.0",
+  "mode": "simulated",
+  "repetitions": 10,
+  "ablation_base_seed": 6400,
+  "sensitivity_base_seed": 64900,
+  "tuning_scenarios": [
+    "tune_dynamic_shift",
+    "tune_flaky_limits"
+  ],
+  "eval_scenarios": [
+    "equal_speeds",
+    "one_fast_two_slow",
+    "sudden_slowdown",
+    "variable_latency",
+    "temporary_outage",
+    "rate_limit_responses",
+    "route_recovery",
+    "different_chunk_sizes",
+    "multiple_concurrent_files",
+    "large_transfers"
+  ],
+  "policies": [
+    "rr",
+    "tams_original",
+    "tams_completion",
+    "tams_ema",
+    "tams_reliability",
+    "tams_adaptive"
+  ],
+  "tams_adaptive_vs_rr": {
+    "wins": 8,
+    "ties": 2,
+    "losses": 0
+  },
+  "scenario_outcomes": [
+    {
+      "scenario_id": "equal_speeds",
+      "rr_mean_s": 2.417152,
+      "orig_mean_s": 2.417152,
+      "adaptive_mean_s": 2.417152,
+      "g_t_pct_vs_rr": 0.0,
+      "g_b_pct_vs_rr": 0.0,
+      "verdict_vs_rr": "tie",
+      "verdict_vs_orig": "tie"
+    },
+    {
+      "scenario_id": "one_fast_two_slow",
+      "rr_mean_s": 5.69288,
+      "orig_mean_s": 2.23608,
+      "adaptive_mean_s": 1.591792,
+      "g_t_pct_vs_rr": 72.04,
+      "g_b_pct_vs_rr": 257.64,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "better"
+    },
+    {
+      "scenario_id": "sudden_slowdown",
+      "rr_mean_s": 8.425792,
+      "orig_mean_s": 3.24648,
+      "adaptive_mean_s": 5.959569,
+      "g_t_pct_vs_rr": 29.27,
+      "g_b_pct_vs_rr": 41.38,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "worse"
+    },
+    {
+      "scenario_id": "variable_latency",
+      "rr_mean_s": 2.579743,
+      "orig_mean_s": 2.592701,
+      "adaptive_mean_s": 2.584904,
+      "g_t_pct_vs_rr": -0.2,
+      "g_b_pct_vs_rr": -0.24,
+      "verdict_vs_rr": "tie",
+      "verdict_vs_orig": "tie"
+    },
+    {
+      "scenario_id": "temporary_outage",
+      "rr_mean_s": 3.49144,
+      "orig_mean_s": 3.083584,
+      "adaptive_mean_s": 3.185016,
+      "g_t_pct_vs_rr": 8.78,
+      "g_b_pct_vs_rr": 9.62,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "worse"
+    },
+    {
+      "scenario_id": "rate_limit_responses",
+      "rr_mean_s": 3.489288,
+      "orig_mean_s": 2.74805,
+      "adaptive_mean_s": 2.712217,
+      "g_t_pct_vs_rr": 22.27,
+      "g_b_pct_vs_rr": 28.65,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "better"
+    },
+    {
+      "scenario_id": "route_recovery",
+      "rr_mean_s": 4.280474,
+      "orig_mean_s": 3.07144,
+      "adaptive_mean_s": 3.684044,
+      "g_t_pct_vs_rr": 13.93,
+      "g_b_pct_vs_rr": 16.19,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "worse"
+    },
+    {
+      "scenario_id": "different_chunk_sizes",
+      "rr_mean_s": 6.970208,
+      "orig_mean_s": 3.791373,
+      "adaptive_mean_s": 3.249419,
+      "g_t_pct_vs_rr": 53.38,
+      "g_b_pct_vs_rr": 114.51,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "better"
+    },
+    {
+      "scenario_id": "multiple_concurrent_files",
+      "rr_mean_s": 4.094935,
+      "orig_mean_s": 1.972864,
+      "adaptive_mean_s": 1.551887,
+      "g_t_pct_vs_rr": 62.1,
+      "g_b_pct_vs_rr": 163.87,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "better"
+    },
+    {
+      "scenario_id": "large_transfers",
+      "rr_mean_s": 22.439621,
+      "orig_mean_s": 57.78168,
+      "adaptive_mean_s": 9.133349,
+      "g_t_pct_vs_rr": 59.3,
+      "g_b_pct_vs_rr": 145.69,
+      "verdict_vs_rr": "better",
+      "verdict_vs_orig": "better"
+    }
+  ],
+  "exported_data_files": {
+    "ablation_summary.json": {
+      "bytes": 174884,
+      "sha256": "f3fa66df2941080e541219242d64691f8c3416ada29b7a9f5ce93083c447e34c"
+    },
+    "ablation_runs.csv": {
+      "bytes": 188543,
+      "sha256": "399d2c21a32115b2ebdf1d65eb240f35497950d6bb0d4ec1887784c86b0bd651"
+    },
+    "sensitivity_summary.json": {
+      "bytes": 17234,
+      "sha256": "626d997d8af5667b61899340d49679fe783a08c0d9aa314e0b3e2a98383e3a91"
+    },
+    "sensitivity_runs.csv": {
+      "bytes": 20992,
+      "sha256": "e9077406347145d940c3db19a70375a4217a98c1cd4c29538deb5e848406cf20"
+    },
+    "recovery_timelines.json": {
+      "bytes": 12936,
+      "sha256": "27b28da003c01932e47ce05bbc8449cd18024c74e7516e7c4327a92ba0b054d8"
+    }
+  },
+  "generated_charts": {
+    "01_completion_time_by_scenario.png": {
+      "bytes": 110910,
+      "sha256": "19bd4eaf5f4651dd329248e5f1c74c6b3a5ca7bdb6dc8bc318b9f444cb55c631"
+    },
+    "02_goodput_by_scenario.png": {
+      "bytes": 96986,
+      "sha256": "2bf64b251b9c9ace49b2b59639da0f0e0ed2895d85dd4e2f47fbf1cf5f44db99"
+    },
+    "03_route_workload_distribution.png": {
+      "bytes": 103271,
+      "sha256": "4737a73cc77cae449d949659925d2d0478d51453315deaceda39383eb148724c"
+    },
+    "04_recovery_after_slowdown.png": {
+      "bytes": 207577,
+      "sha256": "65e1e7d7abd28342822cf52f56503d9e10f0cef5064dc3414388710bff66b5d0"
+    },
+    "05_retry_counts.png": {
+      "bytes": 96348,
+      "sha256": "4d2c1c4540da3cba2538704d60f97e0d9cf5a6481696c99743acdbe36f91a7fb"
+    },
+    "06_improvement_percentages.png": {
+      "bytes": 128192,
+      "sha256": "279b7a5e2fac157302252b0460169f9467e8f6fce29173a679cef4996e9dae24"
+    },
+    "07_ablation_results.png": {
+      "bytes": 115451,
+      "sha256": "e4d7afe0f724fc958c94f7cb06ceba2c6407424b2d20c56e60803fa11eae119f"
+    },
+    "08_parameter_sensitivity.png": {
+      "bytes": 300715,
+      "sha256": "0806f4853e366b0625c4dd7dbe822d9ee71afff1327c6ad5ae880d1c7772dbe9"
+    }
+  }
+}

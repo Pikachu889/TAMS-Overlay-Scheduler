@@ -3,5 +3,33 @@
     "PASTE_WEBHOOK_1_IN_LOCAL_CONFIG",
     "PASTE_WEBHOOK_2_IN_LOCAL_CONFIG",
     "PASTE_WEBHOOK_3_IN_LOCAL_CONFIG"
-  ]
+  ], 
+  
+  "telegram-bot-api": [
+  "paste bot token"
+  ],
+  "discord-application-id": [
+  "insert id" 
+  ],
+  "discord-public-key": [
+  "insert application key" 
+  ],
+  "discord-bot-token": [
+    "insert bot token"
+  ],
+  "telegram-chat-ids": {
+    "tams-test-1": "PASTE_TELEGRAM_CHAT_ID_1",
+    "tams-test-2": "PASTE_TELEGRAM_CHAT_ID_2",
+    "tams-test-3": "PASTE_TELEGRAM_CHAT_ID_3"
+  },
+  "cloudflare s3": [
+    "insert token"
+  ],
+  "cloudflare-r2": {
+    "endpoint_url": "https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com",
+    "bucket": "YOUR_BUCKET_NAME",
+    "access_key_id": "PASTE_R2_ACCESS_KEY_ID",
+    "secret_access_key": "PASTE_R2_SECRET_ACCESS_KEY",
+    "region": "auto"
+  }
 }

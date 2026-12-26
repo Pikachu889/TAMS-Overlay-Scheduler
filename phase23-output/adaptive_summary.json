@@ -1,0 +1,117 @@
+{
+  "mode": "simulated",
+  "hypothesis": "TAMS reduces upload duration under unequal latency / shared cooldowns while tying or adding minor overhead on balanced healthy routes.",
+  "settings": {
+    "repeats": 3,
+    "base_seed": 2300,
+    "size_bytes": 1048576,
+    "chunk_bytes": 131072,
+    "num_workers": 3
+  },
+  "outcomes": [
+    {
+      "mode": "simulated",
+      "workload": "balanced_routes",
+      "description": "6 equal routes (15 ms upload / 10 ms download), no 429s",
+      "n": 3,
+      "rr_upload_s": {
+        "mean": 0.1151,
+        "std": 0.0067
+      },
+      "tams_upload_s": {
+        "mean": 0.1106,
+        "std": 0.0041
+      },
+      "rr_completion_s": {
+        "mean": 0.1884,
+        "std": 0.0046
+      },
+      "tams_completion_s": {
+        "mean": 0.1989,
+        "std": 0.0052
+      },
+      "rr_retries_mean": 0,
+      "tams_retries_mean": 0,
+      "tams_estimate_error_pct_mean": 45.82,
+      "verdict": "tie"
+    },
+    {
+      "mode": "simulated",
+      "workload": "unequal_latency",
+      "description": "discord:tams-test-1 slow (120 ms) vs other routes (12 ms)",
+      "n": 3,
+      "rr_upload_s": {
+        "mean": 0.2234,
+        "std": 0.0051
+      },
+      "tams_upload_s": {
+        "mean": 0.138,
+        "std": 0.002
+      },
+      "rr_completion_s": {
+        "mean": 0.3068,
+        "std": 0.004
+      },
+      "tams_completion_s": {
+        "mean": 0.2212,
+        "std": 0.0028
+      },
+      "rr_retries_mean": 0,
+      "tams_retries_mean": 0,
+      "tams_estimate_error_pct_mean": 32.96,
+      "verdict": "tams_win"
+    },
+    {
+      "mode": "simulated",
+      "workload": "variable_throughput",
+      "description": "Deterministic per-chunk jitter (8 ms to 65 ms)",
+      "n": 3,
+      "rr_upload_s": {
+        "mean": 0.1734,
+        "std": 0.0054
+      },
+      "tams_upload_s": {
+        "mean": 0.1693,
+        "std": 0.0127
+      },
+      "rr_completion_s": {
+        "mean": 0.2507,
+        "std": 0.0064
+      },
+      "tams_completion_s": {
+        "mean": 0.2471,
+        "std": 0.0146
+      },
+      "rr_retries_mean": 0,
+      "tams_retries_mean": 0,
+      "tams_estimate_error_pct_mean": 33.76,
+      "verdict": "tie"
+    },
+    {
+      "mode": "simulated",
+      "workload": "shared_provider_limits",
+      "description": "Telegram shared GLOBAL 429 cooldown (0.18s)",
+      "n": 3,
+      "rr_upload_s": {
+        "mean": 0.3037,
+        "std": 0.0174
+      },
+      "tams_upload_s": {
+        "mean": 0.113,
+        "std": 0.0027
+      },
+      "rr_completion_s": {
+        "mean": 0.389,
+        "std": 0.0192
+      },
+      "tams_completion_s": {
+        "mean": 0.1863,
+        "std": 0.0036
+      },
+      "rr_retries_mean": 3,
+      "tams_retries_mean": 1,
+      "tams_estimate_error_pct_mean": 43.03,
+      "verdict": "tams_win"
+    }
+  ]
+}

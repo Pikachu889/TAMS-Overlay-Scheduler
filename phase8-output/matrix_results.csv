@@ -1,0 +1,12 @@
+case_id,mode,policy,filename,size_bytes,chunk_size_bytes,chunks,bytes_uploaded,bytes_downloaded,bytes_verified,duration_s,upload_mbps,http_429s,reroutes,resumed,sha_verified,providers,notes
+mock_tiny_0b,mock,tams,empty.bin,0,262144,0,0,0,0,0.0,0.0,0,0,False,True,{},empty edge case
+mock_tiny_1b,mock,tams,one_byte.bin,1,262144,1,1,1,1,0.097,0.0,0,0,False,True,"{""discord"": 1}",
+mock_boundary_1mib,mock,tams,boundary.bin,1048576,262144,4,1048576,1048576,1048576,0.166,203.47,0,0,False,True,"{""discord"": 3, ""telegram"": 1}",
+mock_varied_jpg,mock,tams,sample.jpg,600004,200000,4,600004,600004,600004,0.161,107.37,0,0,False,True,"{""discord"": 3, ""telegram"": 1}",
+mock_varied_zip,mock,tams,archive.zip,650004,200000,4,650004,650004,650004,0.171,119.11,0,0,False,True,"{""discord"": 3, ""telegram"": 1}",
+mock_rr_429,mock,rr,throttle.bin,1048576,131072,8,1048576,1048576,1048576,0.72,15.77,3,3,False,True,"{""discord"": 5, ""telegram"": 3}",asymmetric 429 test
+mock_tams_429,mock,tams,throttle.bin,1048576,131072,8,1048576,1048576,1048576,0.277,103.06,1,1,False,True,"{""discord"": 5, ""telegram"": 3}",asymmetric 429 test
+mock_resume_6route,mock,tams,resume.bin,2097152,262144,8,2097152,2097152,2097152,0.331,162.22,0,0,True,True,"{""discord"": 6, ""telegram"": 2}",interrupted & resumed
+live_small_txt,live,tams,notes.txt,62900,32768,2,62900,62900,62900,3.16,0.31,0,0,False,True,"{""discord"": 2}",varied format (.txt) live
+live_boundary_1mib,live,tams,boundary_1mib.bin,1048576,262144,4,1048576,1048576,1048576,2.653,6.53,0,0,False,True,"{""discord"": 3, ""r2"": 1}",exact 4x256 KiB boundary live
+live_headline_12mib_resume,live,tams,headline_demo_12mib.zip,12582912,524288,24,12582912,12582912,12582912,17.166,12.21,0,0,True,True,"{""discord"": 22, ""r2"": 2}",HEADLINE: 12 MiB dual-provider (Discord+R2) interrupted at 10/24 chunks & resumed
