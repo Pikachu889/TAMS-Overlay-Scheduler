@@ -1,7 +1,13 @@
 # TAMS Agent Handoff
 
-- **Current phase:** Unnumbered standalone Windows x64 `TAMS.exe` `v1.2.0` release (**Promoted to `dist/tams-desktop-1.2.0-windows-exe/` with root `LICENSE`, `THIRD_PARTY_LICENSES.md`, and `DISCLAIMER.md` — ready for user commit & GitHub Releases upload**).
-- **Track:** Phases **0–82** and Admin Authentication & Minimal Guest Activity Logging are complete. Promoted `TAMS.exe` is built with `PyInstaller 6.22.3` + `pywebview 6.2.1` (Edge WebView2, offline default-browser fallback).
+- **Current phase:** Unnumbered standalone Windows x64 `TAMS.exe` `v1.2.0` release with **Backend Relay / Proxy architecture** (`Cloudflare Worker` + `Python Relay Server`) and **unified purple Adaptive Studio UI** (**Updated bundle staged at `dist/tams-desktop-1.2.0-windows-exe-v2/`** because the earlier `dist/tams-desktop-1.2.0-windows-exe/TAMS.exe` was running on the host).
+- **Added in Backend Relay & UI Unification pass:**
+  - `src/tams/adapters/relay_adapter.py`, `src/tams/relay_server.py`, `relay/cloudflare-worker/` (`wrangler.toml`, `src/worker.js`, `README.md`), `relay/python-server/` (`Dockerfile`, `README.md`), `docs/relay_deployment_guide.md`, `tests/test_relay_architecture.py`.
+  - Updated `src/tams/adapters/__init__.py`, `src/tams/settings.py` (`relay_url`), `src/tams/ui_service.py` (`GET /api/relay/status`, relay fallback in `_build_routes()` and `_delete_remote_chunks_async()`, always-visible Discord/Telegram/R2 destinations), `src/tams/ui_static.html` (`<body data-design="adaptive">`, `#setRelayUrl` `type="text" inputmode="url"`, `Check Relay`), `tams.spec`, `scripts/build_windows_exe.py` (`--relay-url`).
+  - **Live Cloudflare Worker deployed:** `https://tams-relay.tams-relay-app.workers.dev` (R2 bucket `tams` bound as `TAMS_BUCKET`; `/v1/health` verified `{"ok":true,"service":"tams-relay","protocol":"v1","auth_required":false}`). Discord & Telegram secrets must be uploaded locally via `npx -y wrangler login` + `scripts/deploy_cloudflare_relay.py --relay-url https://tams-relay.tams-relay-app.workers.dev` so secrets never enter chat/logs.
+  - **Staged updated bundle:** `dist/tams-desktop-1.2.0-windows-exe-v2/` (`TAMS.exe` `16,806,999` B, SHA-256 `d2b6d3aab7f5d7f5a7c768e3e1b63acff8339836e4855c974e15c6ece3dcac58`, `76` TOC entries incl. `relay_config.json`, `0` forbidden hits).
+  - **Verified:** `node --check relay/cloudflare-worker/src/worker.js` exit `0`; full suite `232 tests in 89.140s — OK (skipped=5)`; relay + visual contrast rerun `8 tests in 3.229s — OK`; frozen `tests.test_windows_exe_packaging` `5 tests` passing; browser visual check confirmed purple unification, Backend Relay URL field, and visible Discord/Telegram/R2 entries (`0` console errors, `0` HTTP `>= 400`).
+- **Track:** Phases **0–82**, Admin Auth, License/Disclaimer, Backend Relay Architecture, and Purple UI Unification are complete.
 - **Zero secrets policy:** Never store tokens, webhook URLs, S3 keys, or raw file contents in this file.
 
 ## Completed in Standalone Windows Executable Release (`v1.2.0`)

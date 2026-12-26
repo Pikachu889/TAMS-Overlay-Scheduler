@@ -40,6 +40,9 @@ for rel in (
         DATAS.append((str(candidate), str(Path(rel).parent.as_posix())))
 
 VERSION_FILE = os.environ.get("TAMS_PYI_VERSION_FILE") or None
+RELAY_CONFIG_FILE = os.environ.get("TAMS_PYI_RELAY_CONFIG") or None
+if RELAY_CONFIG_FILE and Path(RELAY_CONFIG_FILE).is_file():
+    DATAS.append((RELAY_CONFIG_FILE, "."))
 ICON_FILE = str(TAMS_PKG / "assets" / "tams.ico")
 
 HIDDEN_IMPORTS = [
@@ -48,6 +51,7 @@ HIDDEN_IMPORTS = [
     "tams.desktop_window",
     "tams.adapters.discord_adapter",
     "tams.adapters.r2_s3_adapter",
+    "tams.adapters.relay_adapter",
     "tams.adapters.telegram_adapter",
     "webview",
     "webview.platforms.winforms",

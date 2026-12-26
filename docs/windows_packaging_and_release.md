@@ -7,10 +7,10 @@
 **Packager:** [scripts/build_windows_exe.py](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/scripts/build_windows_exe.py) · **Spec:** [tams.spec](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/tams.spec)  
 **Build Dependencies:** [requirements-build.txt](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/requirements-build.txt) *(separate from untouched [requirements-lock.txt](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/requirements-lock.txt))*  
 **Launcher:** [src/tams/launcher.py](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/src/tams/launcher.py) · **Window Host:** [src/tams/desktop_window.py](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/src/tams/desktop_window.py)  
-**Legal & Disclaimer:** [LICENSE](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/LICENSE) · [THIRD_PARTY_LICENSES.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/THIRD_PARTY_LICENSES.md) · [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md)
+**Legal & Disclaimer:** [LICENSE](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/LICENSE) · [THIRD_PARTY_LICENSES.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/THIRD_PARTY_LICENSES.md) · [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md) · **Relay Guide:** [relay_deployment_guide.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/docs/relay_deployment_guide.md)
 
 > [!IMPORTANT]
-> **Promoted to `dist/tams-desktop-1.2.0-windows-exe/` (ready for GitHub Releases upload).** `dist/` is gitignored so binaries stay out of Git history. Existing ZIP releases (`tams-desktop-1.0.0-windows*`, `tams-desktop-1.1.0-windows*`) under `dist/` were preserved unchanged. The binary is **unsigned**; verify `SHA256SUMS.txt` and read [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md) before publishing or running.
+> **Updated release staged at `dist/tams-desktop-1.2.0-windows-exe-v2/` (includes Backend Relay client + unified purple Adaptive Studio UI).** The earlier `dist/tams-desktop-1.2.0-windows-exe/TAMS.exe` was running on the host (PIDs `18672`/`28484`) and left untouched with its matching manifest/checksums; close it and swap (or upload from `dist/tams-desktop-1.2.0-windows-exe-v2/`). Existing ZIP releases (`tams-desktop-1.0.0-windows*`, `tams-desktop-1.1.0-windows*`) were preserved unchanged. The binary is **unsigned**; verify `SHA256SUMS.txt` and read [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md) before publishing or running.
 
 ### 1.1 Toolchain, Runtime Dependency & Offline Fallback
 
@@ -23,15 +23,15 @@
 
 ### 1.2 Promoted Release Artifacts, Checksums & PE Metadata
 
-- **Promoted release directory:** `dist/tams-desktop-1.2.0-windows-exe/` *(source candidate: `C:\Users\login\AppData\Local\Temp\tams_exe_candidate_1.2.0_20261226_195801`)*
-- **Executable:** `TAMS.exe` (`16,786,236` bytes / `16.0 MiB`, **unsigned**)
+- **Updated release directory (staged):** `dist/tams-desktop-1.2.0-windows-exe-v2/` *(source candidate: `C:\Users\login\AppData\Local\Temp\tams_exe_candidate_1.2.0_20261226_210739`; embedded default relay URL: `https://tams-relay.tams-relay-app.workers.dev` — zero secrets bundled)*
+- **Executable:** `TAMS.exe` (`16,806,999` bytes / `16.0 MiB`, **unsigned**)
 - **PE VersionInfo:** `ProductName=TAMS Desktop`, `ProductVersion=1.2.0`, `FileVersion=1.2.0.0`, `FileDescription=TAMS Overlay Scheduler Desktop`, `OriginalFilename=TAMS.exe`
-- **Archive audit (`CArchiveReader`):** `75` TOC entries, `0` forbidden hits, `0` missing required entries.
+- **Archive audit (`CArchiveReader`):** `76` TOC entries (incl. `relay_config.json`), `0` forbidden hits, `0` missing required entries; `tams.adapters.relay_adapter` verified inside `PYZ.pyz`.
 - **Included release files & SHA-256 (`SHA256SUMS.txt`):**
-  - `BUILD_MANIFEST.json`: `8419cd8766680f3cc20a739a413b64d9a3798b40bb23a853c6b8aa355115f49e`
+  - `BUILD_MANIFEST.json`: `0eb6f30ddd8df29c2132c63fab651e00d50309b9e0ccc96cb126f65b4264b9f5`
   - `DISCLAIMER.md`: `b3274b1f8f8480c2e9bb18b27a6b139470bae46689732acc406da8d4fb7abe33`
   - `LICENSE`: `fff6c92a4435c0ddf35c85799941dbd7c32fcd865410b718a8ebeee826b3a75b`
-  - `TAMS.exe`: `b556c82ca7c3129c370866fddda869d18053a4f389eb333f9b33abaafe6e627d`
+  - `TAMS.exe`: `d2b6d3aab7f5d7f5a7c768e3e1b63acff8339836e4855c974e15c6ece3dcac58`
   - `THIRD_PARTY_LICENSES.txt`: `1dc3cabde9c1fd9a9a94bcbe58bd354e792df50eec6bb2d37cb58e099878c86f`
 
 ### 1.3 Brand Assets & Startup Animation

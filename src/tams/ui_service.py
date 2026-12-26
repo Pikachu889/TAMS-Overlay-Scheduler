@@ -34,7 +34,11 @@ from tams import APP_NAME, RELEASE_DATE, __version__
 from tams.adapters import (
     CloudflareR2Adapter,
     DiscordWebhookAdapter,
+    RelayProviderAdapter,
     TelegramBotAdapter,
+    fetch_relay_destinations,
+    load_bundled_default_relay_url,
+    validate_relay_url,
 )
 from tams.activity import ActivityStore
 from tams.admin_auth import (
@@ -1215,7 +1219,11 @@ def _availability_summary(record: dict[str, Any]) -> tuple[str, str]:
     return ("", "Status unknown")
 
 
-def inspect_available_destinations(config_path: Path) -> list[dict[str, Any]]:
+def inspect_available_destinations(
+    config_path: Path,
+    *,
+    relay_destinations: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Return secret-free list of selectable destinations with plain-language guidance."""
     items: list[dict[str, Any]] = [
         {
@@ -1249,68 +1257,148 @@ def inspect_available_destinations(config_path: Path) -> list[dict[str, Any]]:
             "unavailable_reason": "",
         },
     ]
-    if not config_path.is_file():
-        return items
 
-    try:
-        cfg = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return items
+    seen_ids: set[str] = {it["id"] for it in items}
+    configured_providers: set[str] = {"mock"}
 
-    webhooks = cfg.get("webhooks", [])
-    if isinstance(webhooks, list):
-        for idx, val in enumerate(webhooks, start=1):
-            ok = isinstance(val, str) and bool(val.strip()) and not val.strip().startswith("PASTE_WEBHOOK_")
+    cfg: dict[str, Any] = {}
+    if config_path.is_file():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg = loaded
+        except (OSError, json.JSONDecodeError):
+            cfg = {}
+
+    if cfg:
+        webhooks = cfg.get("webhooks", [])
+        if isinstance(webhooks, list):
+            for idx, val in enumerate(webhooks, start=1):
+                ok = isinstance(val, str) and bool(val.strip()) and not val.strip().startswith("PASTE_WEBHOOK_")
+                did = f"discord:tams-test-{idx}"
+                if ok:
+                    configured_providers.add("discord")
+                items.append({
+                    "id": did,
+                    "provider": "discord",
+                    "alias": f"tams-test-{idx}",
+                    "configured": ok,
+                    "via_relay": False,
+                    "max_chunk_mib": 8,
+                    "note": "Discord webhook (Phase 3 verified)",
+                    "summary": "Discord channel webhook (up to 8 MiB per part)",
+                    "unavailable_reason": "" if ok else "Unavailable — configure a TAMS Relay URL in Preferences or add a Discord webhook URL in config.json.",
+                })
+                seen_ids.add(did)
+
+        tg_ids = cfg.get("telegram-chat-ids", {})
+        tg_tok = cfg.get("telegram-bot-api", [])
+        tg_has_tok = isinstance(tg_tok, list) and bool(tg_tok) and bool(str(tg_tok[0]).strip())
+        if isinstance(tg_ids, dict):
+            for alias in sorted(tg_ids.keys()):
+                did = f"telegram:{alias}"
+                if tg_has_tok:
+                    configured_providers.add("telegram")
+                items.append({
+                    "id": did,
+                    "provider": "telegram",
+                    "alias": alias,
+                    "configured": tg_has_tok,
+                    "via_relay": False,
+                    "max_chunk_mib": 15,
+                    "note": "Telegram Bot API (blocked in PK)",
+                    "summary": "Telegram Bot channel (up to 15 MiB per part)",
+                    "unavailable_reason": "" if tg_has_tok else "Unavailable — configure a TAMS Relay URL in Preferences or add a Telegram Bot token in config.json.",
+                })
+                seen_ids.add(did)
+
+        r2 = cfg.get("cloudflare-r2", {})
+        r2_ok = isinstance(r2, dict) and all(isinstance(r2.get(k), str) and r2[k].strip() and not r2[k].startswith("PASTE_") for k in ("endpoint_url", "bucket", "access_key_id", "secret_access_key"))
+        if r2_ok:
+            configured_providers.add("r2")
             items.append({
-                "id": f"discord:tams-test-{idx}",
-                "provider": "discord",
-                "alias": f"tams-test-{idx}",
-                "configured": ok,
-                "max_chunk_mib": 8,
-                "note": "Discord webhook (Phase 3 verified)",
-                "summary": "Discord channel webhook (up to 8 MiB per part)",
-                "unavailable_reason": "" if ok else "Unavailable — add a Discord webhook URL in config.json to enable this destination.",
+                "id": "r2:tams-r2-1",
+                "provider": "r2",
+                "alias": "tams-r2-1",
+                "configured": True,
+                "via_relay": False,
+                "max_chunk_mib": 16,
+                "note": "Cloudflare R2 S3-compatible",
+                "summary": "Cloudflare R2 object storage (up to 16 MiB per part)",
+                "unavailable_reason": "",
             })
+            seen_ids.add("r2:tams-r2-1")
 
-    tg_ids = cfg.get("telegram-chat-ids", {})
-    tg_tok = cfg.get("telegram-bot-api", [])
-    tg_has_tok = isinstance(tg_tok, list) and bool(tg_tok) and bool(str(tg_tok[0]).strip())
-    if isinstance(tg_ids, dict):
-        for alias in sorted(tg_ids.keys()):
+    # Merge relay-backed destinations (only when direct config did not supply them)
+    if relay_destinations:
+        for ritem in relay_destinations:
+            if not isinstance(ritem, dict):
+                continue
+            prov = str(ritem.get("provider") or "").strip().lower()
+            alias = str(ritem.get("alias") or "").strip()
+            did = f"{prov}:{alias}"
+            if not prov or not alias or prov in configured_providers:
+                continue
+            if did in seen_ids:
+                # Replace unconfigured local placeholder with active relay entry
+                items = [x for x in items if x["id"] != did]
             items.append({
-                "id": f"telegram:{alias}",
-                "provider": "telegram",
+                "id": did,
+                "provider": prov,
                 "alias": alias,
-                "configured": tg_has_tok,
-                "max_chunk_mib": 15,
-                "note": "Telegram Bot API (blocked in PK)",
-                "summary": "Telegram Bot channel (up to 15 MiB per part)",
-                "unavailable_reason": "" if tg_has_tok else "Unavailable — add a Telegram Bot token in config.json (note: Telegram may be blocked in some regions).",
+                "configured": bool(ritem.get("configured", True)),
+                "via_relay": True,
+                "max_chunk_mib": int(ritem.get("max_chunk_mib") or 16),
+                "note": redact_secrets(str(ritem.get("note") or f"{prov} via TAMS Relay")),
+                "summary": redact_secrets(str(ritem.get("summary") or f"{prov.upper()} via TAMS Relay")),
+                "unavailable_reason": redact_secrets(str(ritem.get("unavailable_reason") or "")),
             })
+            seen_ids.add(did)
 
-    r2 = cfg.get("cloudflare-r2", {})
-    if isinstance(r2, dict) and all(isinstance(r2.get(k), str) and r2[k].strip() and not r2[k].startswith("PASTE_") for k in ("endpoint_url", "bucket", "access_key_id", "secret_access_key")):
-        items.append({
-            "id": "r2:tams-r2-1",
-            "provider": "r2",
-            "alias": "tams-r2-1",
-            "configured": True,
-            "max_chunk_mib": 16,
-            "note": "Cloudflare R2 S3-compatible",
-            "summary": "Cloudflare R2 object storage (up to 16 MiB per part)",
-            "unavailable_reason": "",
-        })
-    else:
-        items.append({
-            "id": "r2:tams-r2-1",
-            "provider": "r2",
-            "alias": "tams-r2-1",
-            "configured": False,
-            "max_chunk_mib": 16,
-            "note": "Add endpoint_url/bucket/access_key_id/secret_access_key",
-            "summary": "Cloudflare R2 object storage (up to 16 MiB per part)",
-            "unavailable_reason": "Unavailable — add Cloudflare R2 credentials in config.json to enable this destination.",
-        })
+    # Ensure Discord, Telegram, and R2 always appear visibly even with no config.json or relay
+    for did, prov, alias, mib, label, summary, reason in (
+        (
+            "discord:tams-test-1",
+            "discord",
+            "tams-test-1",
+            8,
+            "Discord webhook",
+            "Discord channel webhook (up to 8 MiB per part)",
+            "Unavailable — configure a TAMS Relay URL in Preferences or add a Discord webhook URL in config.json.",
+        ),
+        (
+            "telegram:tams-test-1",
+            "telegram",
+            "tams-test-1",
+            15,
+            "Telegram Bot API",
+            "Telegram Bot channel (up to 15 MiB per part)",
+            "Unavailable — configure a TAMS Relay URL in Preferences or add a Telegram Bot token in config.json.",
+        ),
+        (
+            "r2:tams-r2-1",
+            "r2",
+            "tams-r2-1",
+            16,
+            "Cloudflare R2 S3-compatible",
+            "Cloudflare R2 object storage (up to 16 MiB per part)",
+            "Unavailable — configure a TAMS Relay URL in Preferences or add Cloudflare R2 credentials in config.json.",
+        ),
+    ):
+        if did not in seen_ids:
+            items.append({
+                "id": did,
+                "provider": prov,
+                "alias": alias,
+                "configured": False,
+                "via_relay": False,
+                "max_chunk_mib": mib,
+                "note": label,
+                "summary": summary,
+                "unavailable_reason": reason,
+            })
+            seen_ids.add(did)
+
     return items
 
 
@@ -1443,6 +1531,10 @@ class TransferService:
         self._avail_rate_guard = ProviderRateGuard()
         self._avail_lock = threading.Lock()
         self._avail_last_run: dict[str, Any] | None = None
+        self._relay_cache_lock = threading.Lock()
+        self._relay_cache_at: float = 0.0
+        self._relay_cache_url: str = ""
+        self._relay_cache_result: dict[str, Any] | None = None
         self._avail_scheduler = AvailabilityMonitorScheduler(
             get_config=lambda: self.settings_store.load(),
             run_cycle=self.run_scheduled_availability_check,
@@ -1611,8 +1703,91 @@ class TransferService:
             dry_run=dry_run,
         )
 
+    def _relay_url_with_source(self) -> tuple[str, str]:
+        env_raw = os.environ.get("TAMS_RELAY_URL", "").strip()
+        if env_raw:
+            try:
+                u = validate_relay_url(env_raw)
+                if u:
+                    return u, "env"
+            except ValueError:
+                pass
+        cfg_raw = str(self.settings_store.load().get("relay_url") or "").strip()
+        if cfg_raw:
+            try:
+                u = validate_relay_url(cfg_raw)
+                if u:
+                    return u, "settings"
+            except ValueError:
+                pass
+        bundled = load_bundled_default_relay_url()
+        if bundled:
+            return bundled, "bundled"
+        return "", "none"
+
+    def effective_relay_url(self) -> str:
+        return self._relay_url_with_source()[0]
+
+    def effective_relay_token(self) -> str:
+        return os.environ.get("TAMS_RELAY_TOKEN", "").strip()
+
+    def invalidate_relay_cache(self) -> None:
+        with self._relay_cache_lock:
+            self._relay_cache_at = 0.0
+            self._relay_cache_url = ""
+            self._relay_cache_result = None
+
+    def get_relay_status(self, *, force: bool = False) -> dict[str, Any]:
+        relay_url, source = self._relay_url_with_source()
+        if not relay_url:
+            return {
+                "ok": True,
+                "relay_url": "",
+                "source": "none",
+                "reachable": False,
+                "destinations_count": 0,
+                "destinations": [],
+                "error": None,
+            }
+        now = time.monotonic()
+        with self._relay_cache_lock:
+            if (
+                not force
+                and self._relay_cache_result is not None
+                and self._relay_cache_url == relay_url
+                and (now - self._relay_cache_at) < 15.0
+            ):
+                cached = dict(self._relay_cache_result)
+                cached["source"] = source
+                return cached
+        res = fetch_relay_destinations(
+            relay_url,
+            access_token=self.effective_relay_token(),
+            timeout_s=3.5,
+        )
+        out = {
+            "ok": True,
+            "relay_url": relay_url,
+            "source": source,
+            "reachable": bool(res.get("ok")),
+            "destinations_count": len(res.get("destinations") or []),
+            "destinations": list(res.get("destinations") or []),
+            "limits": res.get("limits") or {},
+            "error": res.get("error"),
+        }
+        with self._relay_cache_lock:
+            self._relay_cache_at = now
+            self._relay_cache_url = relay_url
+            self._relay_cache_result = dict(out)
+        return out
+
     def get_destinations(self) -> list[dict[str, Any]]:
-        return inspect_available_destinations(self.config_path)
+        relay_dests: list[dict[str, Any]] | None = None
+        if self.effective_relay_url():
+            status = self.get_relay_status(force=False)
+            if status.get("reachable"):
+                relay_dests = status.get("destinations") or []
+        return inspect_available_destinations(self.config_path, relay_destinations=relay_dests)
 
     def get_diagnostics(self) -> dict[str, Any]:
         return build_diagnostic_report(self)
@@ -2101,6 +2276,9 @@ class TransferService:
         need_tg: dict[str, str] = {}
         need_r2 = False
 
+        relay_url = self.effective_relay_url()
+        relay_token = self.effective_relay_token()
+        relay_providers_needed: set[str] = set()
         for ref in unique_refs:
             prov = str(ref.provider or "").lower()
             if prov in overrides:
@@ -2110,21 +2288,38 @@ class TransferService:
                 adapters["mock"] = self._shared_mock_adapter
             elif prov == "discord":
                 hooks = cfg.get("webhooks")
+                matched = False
                 if isinstance(hooks, list):
                     try:
                         idx = int(ref.destination_alias.rsplit("-", 1)[-1]) - 1
                         if 0 <= idx < len(hooks) and _is_real(hooks[idx]):
                             need_discord[ref.destination_alias] = str(hooks[idx])
+                            matched = True
                     except (ValueError, IndexError):
                         pass
+                if not matched and relay_url:
+                    relay_providers_needed.add("discord")
             elif prov == "telegram":
                 chat_map = cfg.get("telegram-chat-ids")
-                if isinstance(chat_map, dict) and _is_real(chat_map.get(ref.destination_alias)):
+                tg_tokens = cfg.get("telegram-bot-api")
+                if isinstance(chat_map, dict) and _is_real(chat_map.get(ref.destination_alias)) and isinstance(tg_tokens, list) and tg_tokens and _is_real(tg_tokens[0]):
                     need_tg[ref.destination_alias] = str(chat_map[ref.destination_alias])
+                elif relay_url:
+                    relay_providers_needed.add("telegram")
             elif prov == "r2":
-                need_r2 = True
+                r2_cfg_check = cfg.get("cloudflare-r2")
+                if isinstance(r2_cfg_check, dict) and all(_is_real(r2_cfg_check.get(k)) for k in ("endpoint_url", "bucket", "access_key_id", "secret_access_key")):
+                    need_r2 = True
+                elif relay_url:
+                    relay_providers_needed.add("r2")
 
         try:
+            for rprov in sorted(relay_providers_needed):
+                if rprov not in adapters:
+                    ra = RelayProviderAdapter(rprov, relay_url, access_token=relay_token)
+                    await ra.__aenter__()
+                    adapters_to_close.append(ra)
+                    adapters[rprov] = ra
             if need_discord and "discord" not in adapters:
                 d_adapter = DiscordWebhookAdapter(need_discord)
                 await d_adapter.__aenter__()
@@ -2173,9 +2368,9 @@ class TransferService:
 
                 adapter = adapters.get(prov)
                 if adapter is None or (
-                    prov == "discord" and prov not in overrides and ref.destination_alias not in need_discord
+                    prov == "discord" and prov not in overrides and prov not in relay_providers_needed and ref.destination_alias not in need_discord
                 ) or (
-                    prov == "telegram" and prov not in overrides and ref.destination_alias not in need_tg
+                    prov == "telegram" and prov not in overrides and prov not in relay_providers_needed and ref.destination_alias not in need_tg
                 ):
                     summary["failed"] += 1
                     bucket["failed"] += 1
@@ -4514,6 +4709,18 @@ class TransferService:
         tg_aliases: dict[str, str] = {}
         want_r2 = False
 
+        relay_url = self.effective_relay_url()
+        relay_token = self.effective_relay_token()
+        relay_adapters: dict[str, RelayProviderAdapter] = {}
+
+        async def _get_relay_adapter(prov_name: str) -> RelayProviderAdapter:
+            if prov_name not in relay_adapters:
+                ra = RelayProviderAdapter(prov_name, relay_url, access_token=relay_token)
+                await ra.__aenter__()
+                adapters_to_close.append(ra)
+                relay_adapters[prov_name] = ra
+            return relay_adapters[prov_name]
+
         for d in job.destinations:
             prov, alias = d.split(":", 1)
             if prov == "mock":
@@ -4521,12 +4728,38 @@ class TransferService:
                     mock_adapter = self._shared_mock_adapter
                 routes.append(RouteDescriptor(DestinationRef("mock", alias), mock_adapter))
             elif prov == "discord":
-                idx = int(alias.rsplit("-", 1)[-1]) - 1
-                discord_urls[alias] = cfg["webhooks"][idx]
+                hooks = cfg.get("webhooks")
+                try:
+                    idx = int(alias.rsplit("-", 1)[-1]) - 1
+                    url_val = hooks[idx] if isinstance(hooks, list) and 0 <= idx < len(hooks) else ""
+                except ValueError:
+                    url_val = ""
+                if isinstance(url_val, str) and url_val.strip() and not url_val.strip().startswith("PASTE_"):
+                    discord_urls[alias] = url_val.strip()
+                elif relay_url:
+                    ra = await _get_relay_adapter("discord")
+                    routes.append(RouteDescriptor(DestinationRef("discord", alias), ra))
+                else:
+                    raise ValueError(f"Destination discord:{alias} is not configured (set Relay URL or config.json).")
             elif prov == "telegram":
-                tg_aliases[alias] = cfg["telegram-chat-ids"][alias]
+                tg_ids = cfg.get("telegram-chat-ids")
+                tg_tok = cfg.get("telegram-bot-api")
+                if isinstance(tg_ids, dict) and tg_ids.get(alias) and isinstance(tg_tok, list) and tg_tok and str(tg_tok[0]).strip():
+                    tg_aliases[alias] = str(tg_ids[alias])
+                elif relay_url:
+                    ra = await _get_relay_adapter("telegram")
+                    routes.append(RouteDescriptor(DestinationRef("telegram", alias), ra))
+                else:
+                    raise ValueError(f"Destination telegram:{alias} is not configured (set Relay URL or config.json).")
             elif prov == "r2":
-                want_r2 = True
+                r2_cfg = cfg.get("cloudflare-r2")
+                if isinstance(r2_cfg, dict) and all(isinstance(r2_cfg.get(k), str) and r2_cfg[k].strip() and not r2_cfg[k].startswith("PASTE_") for k in ("endpoint_url", "bucket", "access_key_id", "secret_access_key")):
+                    want_r2 = True
+                elif relay_url:
+                    ra = await _get_relay_adapter("r2")
+                    routes.append(RouteDescriptor(DestinationRef("r2", alias), ra))
+                else:
+                    raise ValueError(f"Destination r2:{alias} is not configured (set Relay URL or config.json).")
 
         if discord_urls:
             d_adapter = DiscordWebhookAdapter(discord_urls)
@@ -4995,6 +5228,11 @@ def make_handler(service: TransferService):
             if parsed.path == "/api/destinations":
                 self._record_guest_visit()
                 self._send_json(200, {"destinations": service.get_destinations()})
+                return
+            if parsed.path == "/api/relay/status":
+                qs = parse_qs(parsed.query)
+                force = (qs.get("force") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+                self._send_json(200, service.get_relay_status(force=force))
                 return
             if parsed.path == "/api/progress/stream":
                 self.send_response(200)
@@ -5880,6 +6118,7 @@ def make_handler(service: TransferService):
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "error": redact_secrets(str(exc))})
                     return
+                service.invalidate_relay_cache()
                 self._send_json(200, {"ok": True, "settings": saved})
                 return
 

@@ -24,6 +24,7 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR / "src"))
 
 from tams import APP_NAME, RELEASE_DATE, __version__
+from tams.adapters.relay_adapter import validate_relay_url
 from tams.security import redact_secrets
 
 FORBIDDEN_TOC_NAMES = (
@@ -226,8 +227,9 @@ def _write_license_notices(path: Path, deps: dict[str, str]) -> None:
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def build_windows_exe(*, out_dir: Path | None = None) -> Path:
+def build_windows_exe(*, out_dir: Path | None = None, relay_url: str = "") -> Path:
     _scan_allowlisted_inputs()
+    clean_relay_url = validate_relay_url(relay_url) if relay_url else ""
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     if out_dir is None:
@@ -242,6 +244,12 @@ def build_windows_exe(*, out_dir: Path | None = None) -> Path:
 
     env = dict(os.environ)
     env["TAMS_PYI_VERSION_FILE"] = str(version_file)
+    if clean_relay_url:
+        relay_cfg_path = work_root / "relay_config.json"
+        relay_cfg_path.write_text(json.dumps({"default_relay_url": clean_relay_url}, indent=2) + "\n", encoding="utf-8")
+        env["TAMS_PYI_RELAY_CONFIG"] = str(relay_cfg_path)
+    else:
+        env.pop("TAMS_PYI_RELAY_CONFIG", None)
 
     cmd = [
         sys.executable,
@@ -306,9 +314,14 @@ def main() -> int:
         default=None,
         help="Explicit output directory (defaults to a fresh temp candidate directory; never overwrites dist/)",
     )
+    parser.add_argument(
+        "--relay-url",
+        default="",
+        help="Optional public HTTPS backend relay URL bundled as default_relay_url in relay_config.json (never a secret)",
+    )
     args = parser.parse_args()
     out_dir = Path(args.out_dir) if args.out_dir else None
-    build_windows_exe(out_dir=out_dir)
+    build_windows_exe(out_dir=out_dir, relay_url=args.relay_url)
     return 0
 
 

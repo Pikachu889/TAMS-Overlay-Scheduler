@@ -19,7 +19,7 @@
     @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
   </style>
 </head>
-<body>
+<body data-design="adaptive">
   <div id="startupSplashOverlay" class="startup-splash" role="dialog" aria-modal="true" aria-label="TAMS startup animation" hidden>
     <div class="startup-splash-card">
       <video id="startupSplashVideo" class="startup-splash-video" muted playsinline preload="none" poster="/assets/tams_logo.png"></video>
@@ -537,6 +537,13 @@
               </div>
               <datalist id="recentOutputDirs"></datalist>
               <div id="recentFoldersChips" class="folder-chips" aria-label="Recent download folders"></div>
+
+              <label for="setRelayUrl">Backend Relay URL (optional, secret-free)</label>
+              <div class="folder-input-row">
+                <input id="setRelayUrl" type="text" inputmode="url" placeholder="https://tams-relay.example.workers.dev (blank = local config.json / offline)" oninput="this.removeAttribute('aria-invalid')" />
+                <button class="ghost btn-sm" type="button" style="white-space:nowrap" onclick="checkRelayStatus()">Check Relay</button>
+              </div>
+              <div id="relayStatusNote" class="note" style="margin-top:4px">Not configured — using offline simulators or local config.json.</div>
             </div>
 
             <div id="settingsGroupAppearance" class="card settings-group">
@@ -7263,6 +7270,9 @@
       applyShortcutsEnabled(s.keyboard_shortcuts_enabled);
       window._recentOutputDirs = Array.isArray(s.recent_output_dirs) ? s.recent_output_dirs : [];
       document.getElementById('setOutputDir').value = s.output_dir || '';
+      const relayEl = document.getElementById('setRelayUrl');
+      if (relayEl) relayEl.value = s.relay_url || '';
+      checkRelayStatus(false).catch(() => {});
       const dl = document.getElementById('recentOutputDirs');
       if (dl) dl.innerHTML = (s.recent_output_dirs || []).map(d => `<option value="${_escHtml(d)}"></option>`).join('');
       renderRecentFolderChips(s.recent_output_dirs || []);
@@ -7279,10 +7289,33 @@
       scheduleTransferPlanRefresh(40);
       return s;
     }
+    async function checkRelayStatus(force = true) {
+      const note = document.getElementById('relayStatusNote');
+      if (!note) return;
+      try {
+        const res = await fetch(`/api/relay/status${force ? '?force=1' : ''}`);
+        const d = await res.json();
+        if (!d.relay_url) {
+          note.style.color = 'var(--muted)';
+          note.textContent = 'Not configured — using offline simulators or local config.json.';
+        } else if (d.reachable) {
+          note.style.color = 'var(--ok-ink)';
+          note.textContent = `Connected (${d.source}): ${d.destinations_count} relay route(s) available.`;
+        } else {
+          note.style.color = 'var(--warn-ink)';
+          note.textContent = `Unreachable (${d.source}): ${d.error || 'Unable to reach relay.'}`;
+        }
+      } catch {
+        note.style.color = 'var(--warn-ink)';
+        note.textContent = 'Unable to check relay status right now.';
+      }
+    }
     async function saveSettings(btn) {
       const outEl = document.getElementById('setOutputDir');
+      const relayEl = document.getElementById('setRelayUrl');
       const chunkEl = document.getElementById('setChunkSize');
       outEl.removeAttribute('aria-invalid');
+      if (relayEl) relayEl.removeAttribute('aria-invalid');
       chunkEl.removeAttribute('aria-invalid');
       const dests = [...document.querySelectorAll('.destChk:checked')].map(c => c.value);
       const chosenLocale = (document.getElementById('setLocale') || {}).value || window._locale || 'en';
@@ -7300,6 +7333,7 @@
             preferred_chunk_size_bytes: parseInt(chunkEl.value, 10),
             theme: document.getElementById('setTheme').value,
             output_dir: outEl.value.trim(),
+            relay_url: relayEl ? relayEl.value.trim() : '',
             recent_output_dirs: window._recentOutputDirs || [],
             desktop_notifications: Boolean(document.getElementById('setDesktopNotif').checked),
             locale: chosenLocale,
@@ -7317,7 +7351,8 @@
           const msg = data.error || 'Invalid settings.';
           fb.style.color = 'var(--err-ink)';
           fb.textContent = msg;
-          if (/output|path|dir|folder|traversal/i.test(msg)) outEl.setAttribute('aria-invalid', 'true');
+          if (/relay/i.test(msg) && relayEl) relayEl.setAttribute('aria-invalid', 'true');
+          else if (/output|path|dir|folder|traversal/i.test(msg)) outEl.setAttribute('aria-invalid', 'true');
           else if (/chunk/i.test(msg)) chunkEl.setAttribute('aria-invalid', 'true');
           showError(msg, 'settings');
           return;

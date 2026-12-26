@@ -118,7 +118,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m tams.launcher --version
 ```
 
-The promoted `v1.2.0` standalone `TAMS.exe` release bundle (`PyInstaller 6.22.3` + `pywebview 6.2.1` / Edge WebView2 with offline default-browser fallback) is located at `dist/tams-desktop-1.2.0-windows-exe/` (alongside preserved `v1.0.0` and `v1.1.0` ZIP releases). `dist/` is gitignored so binaries can be uploaded directly to the GitHub Releases tab without bloating Git history. See [windows_packaging_and_release.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/docs/windows_packaging_and_release.md) for checksums, flags, logs, migration, and the pass/fail/blocked/unrun matrix.
+The latest `v1.2.0` standalone `TAMS.exe` release bundle (with Backend Relay support and unified purple Adaptive Studio UI) is staged at `dist/tams-desktop-1.2.0-windows-exe-v2/` (alongside preserved `v1.0.0`, `v1.1.0`, and earlier running `v1.2.0` builds). `dist/` is gitignored so binaries can be uploaded directly to the GitHub Releases tab without bloating Git history. See [windows_packaging_and_release.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/docs/windows_packaging_and_release.md) for checksums, flags, logs, migration, and the pass/fail/blocked/unrun matrix, and [relay_deployment_guide.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/docs/relay_deployment_guide.md) to deploy the zero-secret Cloudflare Worker or Python Relay Server for Discord, Telegram, and Cloudflare R2.
 
 ## License, Third-Party Notices & Disclaimer
 

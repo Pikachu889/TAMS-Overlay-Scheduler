@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from tams.adapters.relay_adapter import validate_relay_url
 from tams.security import redact_secrets
 
 SETTINGS_SCHEMA_VERSION = "1.0"
@@ -75,6 +76,7 @@ def default_settings() -> dict[str, Any]:
         "availability_check_enabled": False,
         "availability_check_interval_minutes": 60,
         "availability_stale_after_minutes": 1440,
+        "relay_url": "",
     }
 
 
@@ -231,6 +233,9 @@ def validate_settings(
             recent_dirs.append(cleaned)
     recent_dirs = recent_dirs[:MAX_RECENT_DIRS]
 
+    relay_url_raw = raw.get("relay_url", defaults["relay_url"])
+    relay_url = validate_relay_url(relay_url_raw)
+
     return {
         "schema_version": SETTINGS_SCHEMA_VERSION,
         "default_scheduler": scheduler,
@@ -248,6 +253,7 @@ def validate_settings(
         "availability_check_enabled": avail_enabled,
         "availability_check_interval_minutes": avail_interval,
         "availability_stale_after_minutes": avail_stale,
+        "relay_url": relay_url,
     }
 
 

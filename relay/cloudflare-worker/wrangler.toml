@@ -1,0 +1,17 @@
+name = "tams-relay"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+RELAY_MAX_CHUNK_BYTES = "16777216"
+RELAY_RATE_LIMIT_RPM = "120"
+
+[[r2_buckets]]
+binding = "TAMS_BUCKET"
+bucket_name = "tams"
+
+# Configure provider secrets via Wrangler (NEVER commit secrets):
+#   npx wrangler secret put DISCORD_WEBHOOKS_JSON
+#   npx wrangler secret put TELEGRAM_TOKEN
+#   npx wrangler secret put TELEGRAM_CHAT_IDS_JSON
+#   npx wrangler secret put RELAY_ACCESS_TOKEN   # optional
