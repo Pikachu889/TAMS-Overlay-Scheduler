@@ -215,6 +215,56 @@ def launch_desktop_window(
 
         win.events.closing += _handle_closing
 
+        def _register_native_dnd() -> None:
+            try:
+                from webview.dom import DOMEventHandler
+
+                def _on_native_drop(e: Any) -> None:
+                    try:
+                        dt = (e or {}).get("dataTransfer") if isinstance(e, dict) else None
+                        raw_files = (dt or {}).get("files") if isinstance(dt, dict) else None
+                        if not isinstance(raw_files, list) or not raw_files:
+                            return
+                        items: list[dict[str, Any]] = []
+                        for rf in raw_files:
+                            if not isinstance(rf, dict):
+                                continue
+                            fp_raw = str(rf.get("pywebviewFullPath") or "").strip()
+                            if not fp_raw:
+                                continue
+                            p = Path(fp_raw)
+                            if p.is_file():
+                                items.append(
+                                    {
+                                        "filename": p.name,
+                                        "size_bytes": p.stat().st_size,
+                                        "source_path": str(p),
+                                    }
+                                )
+                        if items:
+                            payload_js = json.dumps(items)
+                            win.evaluate_js(
+                                f"window._tamsAcceptNativeDrop && window._tamsAcceptNativeDrop({payload_js})"
+                            )
+                    except Exception:
+                        pass
+
+                win.dom.document.events.drop += DOMEventHandler(
+                    _on_native_drop, prevent_default=False, stop_propagation=False
+                )
+            except Exception:
+                pass
+
+        try:
+            win.events.loaded += _register_native_dnd
+        except Exception:
+            pass
+
+        try:
+            webview.settings["ALLOW_DOWNLOADS"] = True
+        except Exception:
+            pass
+
         start_kwargs: dict[str, Any] = {"gui": "edgechromium", "private_mode": False}
         if icon_path is not None and icon_path.is_file():
             start_kwargs["icon"] = str(icon_path)

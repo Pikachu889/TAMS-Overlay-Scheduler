@@ -15,3 +15,6 @@ bucket_name = "tams"
 #   npx wrangler secret put TELEGRAM_TOKEN
 #   npx wrangler secret put TELEGRAM_CHAT_IDS_JSON
 #   npx wrangler secret put RELAY_ACCESS_TOKEN   # optional
+#   npx wrangler secret put ADMIN_USERNAME       # optional, enables /v1/admin/*
+#   npx wrangler secret put ADMIN_PASSWORD_HASH  # pbkdf2_sha256$100000$<salt>$<hash>
+#   npx wrangler secret put ADMIN_SIGNING_KEY    # random hex HMAC key

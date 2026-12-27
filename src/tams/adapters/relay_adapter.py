@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 import time
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,28 @@ DEFAULT_TIMEOUT_S = 180.0
 DEFAULT_CONNECT_TIMEOUT_S = 15.0
 DEFAULT_POOL_TIMEOUT_S = 30.0
 HEADER_RELAY_TOKEN = "X-TAMS-Relay-Token"
+HEADER_CLIENT_DEVICE = "X-TAMS-Client-Device"
+
+
+def client_device_label() -> str:
+    """Return a clean non-identifying OS + arch label (no usernames/hostnames/IDs)."""
+    try:
+        sys_name = (platform.system() or "Unknown").strip()
+        rel = (platform.release() or "").strip()
+        mach = (platform.machine() or "").strip()
+        if sys_name.lower() == "windows" and rel == "10":
+            try:
+                ver_parts = platform.version().split(".")
+                if len(ver_parts) >= 3 and int(ver_parts[2]) >= 22000:
+                    rel = "11"
+            except (ValueError, IndexError):
+                pass
+        os_part = f"{sys_name} {rel}".strip() if rel else sys_name
+        if mach:
+            return f"{os_part} ({mach}) - TAMS Desktop"[:64]
+        return f"{os_part} - TAMS Desktop"[:64]
+    except Exception:
+        return "TAMS Desktop"
 
 _PROVIDER_MAX_CHUNK_BYTES: dict[str, int] = {
     "discord": 8 * 1024 * 1024,
@@ -217,7 +240,10 @@ def fetch_relay_destinations(
     if not base:
         return {"ok": False, "destinations": [], "limits": {}, "error": "Relay URL is not configured."}
 
-    headers: dict[str, str] = {"Accept": "application/json"}
+    headers: dict[str, str] = {
+        "Accept": "application/json",
+        HEADER_CLIENT_DEVICE: client_device_label(),
+    }
     if access_token and access_token.strip():
         headers[HEADER_RELAY_TOKEN] = access_token.strip()
 
@@ -279,6 +305,117 @@ def fetch_relay_destinations(
         )
     limits = data.get("limits") if isinstance(data.get("limits"), dict) else {}
     return {"ok": True, "destinations": cleaned, "limits": limits, "error": None}
+
+
+def report_relay_upload_metadata(
+    relay_url: str,
+    *,
+    transfer_id: str,
+    filename: str,
+    size_bytes: int,
+    chunk_count: int = 0,
+    access_token: str | None = None,
+    timeout_s: float = 4.0,
+) -> bool:
+    """Best-effort metadata-only upload log report to the relay (no file bytes or paths)."""
+    try:
+        base = validate_relay_url(relay_url)
+    except ValueError:
+        return False
+    if not base:
+        return False
+    clean_name = str(filename or "upload.bin").replace("\\", "/").rsplit("/", 1)[-1].strip()[:180] or "upload.bin"
+    dot = clean_name.rfind(".")
+    ext = clean_name[dot:].lower()[:20] if 0 < dot < len(clean_name) - 1 else ""
+    payload = {
+        "transfer_id": str(transfer_id or "")[:120],
+        "filename": clean_name,
+        "extension": ext,
+        "size_bytes": max(0, int(size_bytes or 0)),
+        "chunk_count": max(0, int(chunk_count or 0)),
+    }
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        HEADER_CLIENT_DEVICE: client_device_label(),
+    }
+    if access_token and access_token.strip():
+        headers[HEADER_RELAY_TOKEN] = access_token.strip()
+    try:
+        with httpx.Client(timeout=timeout_s, follow_redirects=False) as client:
+            resp = client.post(f"{base}/{RELAY_API_VERSION}/telemetry/upload", headers=headers, json=payload)
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
+def relay_admin_login(
+    relay_url: str,
+    *,
+    username: str,
+    password: str,
+    access_token: str | None = None,
+    timeout_s: float = 6.0,
+) -> str | None:
+    """Authenticate against the relay's ``/v1/admin/login`` endpoint (never logs secrets)."""
+    try:
+        base = validate_relay_url(relay_url)
+    except ValueError:
+        return None
+    if not base or not username or not password:
+        return None
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if access_token and access_token.strip():
+        headers[HEADER_RELAY_TOKEN] = access_token.strip()
+    try:
+        with httpx.Client(timeout=timeout_s, follow_redirects=False) as client:
+            resp = client.post(
+                f"{base}/{RELAY_API_VERSION}/admin/login",
+                headers=headers,
+                json={"username": str(username), "password": str(password)},
+            )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        tok = data.get("token") if isinstance(data, dict) else None
+        return str(tok).strip() if tok else None
+    except Exception:
+        return None
+
+
+def fetch_relay_admin_activity(
+    relay_url: str,
+    *,
+    admin_token: str,
+    access_token: str | None = None,
+    timeout_s: float = 8.0,
+) -> dict[str, Any] | None:
+    """Fetch shared guest sessions and upload metadata logs from the relay."""
+    try:
+        base = validate_relay_url(relay_url)
+    except ValueError:
+        return None
+    if not base or not admin_token:
+        return None
+    headers: dict[str, str] = {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {admin_token.strip()}",
+    }
+    if access_token and access_token.strip():
+        headers[HEADER_RELAY_TOKEN] = access_token.strip()
+    try:
+        with httpx.Client(timeout=timeout_s, follow_redirects=False) as client:
+            resp = client.get(f"{base}/{RELAY_API_VERSION}/admin/activity", headers=headers)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        if not isinstance(data, dict) or not data.get("ok"):
+            return None
+        return {
+            "sessions": list(data.get("sessions") or []),
+            "uploads": list(data.get("uploads") or []),
+        }
+    except Exception:
+        return None
 
 
 def _parse_float_opt(raw: Any) -> float | None:
@@ -355,7 +492,7 @@ class RelayProviderAdapter:
         await self.aclose()
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
-        hdrs: dict[str, str] = {}
+        hdrs: dict[str, str] = {HEADER_CLIENT_DEVICE: client_device_label()}
         if self._access_token:
             hdrs[HEADER_RELAY_TOKEN] = self._access_token
         if extra:

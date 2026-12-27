@@ -17,18 +17,29 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import hmac
 import inspect
 import json
 import os
+import re
 import threading
 import time
 from collections import deque
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+from tams.admin_auth import (
+    derive_coarse_location,
+    extract_client_ip,
+    extract_file_extension,
+    parse_device_name,
+    verify_password_hash,
+)
 
 from tams.adapters.discord_adapter import DiscordWebhookAdapter
 from tams.adapters.r2_s3_adapter import CloudflareR2Adapter
@@ -57,6 +68,34 @@ from tams.tracing import (
 DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024
 DEFAULT_RATE_LIMIT_RPM = 120
 HEADER_RELAY_TOKEN = "X-TAMS-Relay-Token"
+HEADER_CLIENT_DEVICE = "X-TAMS-Client-Device"
+_TELEMETRY_PREFIX = "_telemetry/"
+_ADMIN_TOKEN_TTL_S = 3600
+_SAFE_DEV_RE = re.compile(r"[^\x20-\x7E]+")
+
+
+def _is_reserved_telemetry_key(key: str) -> bool:
+    s = str(key or "").strip()
+    if not s:
+        return False
+    if s.startswith(_TELEMETRY_PREFIX) or f"/{_TELEMETRY_PREFIX}" in s or "\\" in s:
+        return True
+    return ".." in s.split("/")
+
+
+def _sanitize_upload_filename(raw: str) -> str:
+    s = re.sub(r"[\x00-\x1F\x7F]+", "", str(raw or "upload.bin"))
+    base = s.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return (base[:180] if base else "upload.bin")
+
+
+def _b64u_enc(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64u_dec(text: str) -> bytes:
+    pad = "=" * ((4 - (len(text) % 4)) % 4)
+    return base64.urlsafe_b64decode(text + pad)
 
 _PROVIDER_MAX_CHUNK_BYTES: dict[str, int] = {
     "discord": 8 * 1024 * 1024,
@@ -159,6 +198,10 @@ class RelayRuntime:
         max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
         trust_proxy_headers: bool = False,
         receipt_db_path: Path | None = None,
+        admin_username: str = "",
+        admin_password_hash: str = "",
+        admin_signing_key: str = "",
+        admin_token: str = "",
     ) -> None:
         self.config = dict(config or {})
         self.adapter_overrides = dict(adapter_overrides or {})
@@ -167,6 +210,13 @@ class RelayRuntime:
         self.max_chunk_bytes = int(max_chunk_bytes)
         self.trust_proxy_headers = bool(trust_proxy_headers)
         self.receipts = RelayReceiptStore(receipt_db_path)
+        self.admin_username = (admin_username or "").strip()
+        self.admin_password_hash = (admin_password_hash or "").strip()
+        self.admin_signing_key = (admin_signing_key or "").strip()
+        self.admin_token = (admin_token or "").strip()
+        self._telemetry_lock = threading.Lock()
+        self._sessions: dict[tuple[str, str], dict[str, str]] = {}
+        self._uploads: deque[dict[str, Any]] = deque(maxlen=200)
 
         self._discord_urls: dict[str, str] = {}
         self._tg_token: str = ""
@@ -248,6 +298,108 @@ class RelayRuntime:
         if not presented:
             return False
         return hmac.compare_digest(presented.strip(), self.access_token)
+
+    def record_session(self, *, ip: str, device_name: str, location: str) -> None:
+        clean_ip = str(ip or "unknown").strip()[:64] or "unknown"
+        clean_dev = _SAFE_DEV_RE.sub(" ", str(device_name or "Unknown Device")).strip()[:64] or "Unknown Device"
+        clean_loc = str(location or "Unknown").strip()[:64] or "Unknown"
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        with self._telemetry_lock:
+            self._sessions[(clean_ip, clean_dev)] = {
+                "ip": clean_ip,
+                "device_name": clean_dev,
+                "location": clean_loc,
+                "last_seen_at": now,
+            }
+
+    def record_upload(
+        self,
+        *,
+        transfer_id: str,
+        ip: str,
+        device_name: str,
+        location: str,
+        filename: str,
+        extension: str,
+        size_bytes: int,
+        chunk_count: int,
+    ) -> None:
+        clean_name = _sanitize_upload_filename(filename)
+        clean_ext = str(extension or "").strip().lower()
+        if not clean_ext.startswith("."):
+            clean_ext = extract_file_extension(clean_name)
+        clean_ext = re.sub(r"[^a-z0-9.]+", "", clean_ext)[:20]
+        clean_ip = str(ip or "unknown").strip()[:64] or "unknown"
+        clean_dev = _SAFE_DEV_RE.sub(" ", str(device_name or "Unknown Device")).strip()[:64] or "Unknown Device"
+        clean_loc = str(location or "Unknown").strip()[:64] or "Unknown"
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        rec = {
+            "transfer_id": str(transfer_id or "").strip()[:120],
+            "ip": clean_ip,
+            "device_name": clean_dev,
+            "location": clean_loc,
+            "filename": clean_name,
+            "extension": clean_ext,
+            "size_bytes": max(0, int(size_bytes)),
+            "chunk_count": max(0, int(chunk_count)),
+            "uploaded_at": now,
+        }
+        with self._telemetry_lock:
+            self._uploads.appendleft(rec)
+            self._sessions[(clean_ip, clean_dev)] = {
+                "ip": clean_ip,
+                "device_name": clean_dev,
+                "location": clean_loc,
+                "last_seen_at": now,
+            }
+
+    def list_activity(self) -> dict[str, list[dict[str, Any]]]:
+        with self._telemetry_lock:
+            sessions = sorted(
+                (dict(v) for v in self._sessions.values()),
+                key=lambda x: str(x.get("last_seen_at", "")),
+                reverse=True,
+            )[:100]
+            uploads = [dict(u) for u in list(self._uploads)[:100]]
+        return {"sessions": sessions, "uploads": uploads}
+
+    def admin_login(self, username: str, password: str) -> tuple[bool, int, str | None]:
+        if not self.admin_username or not self.admin_password_hash or not self.admin_signing_key:
+            return False, 503, None
+        u = str(username or "").strip()
+        if not u or not hmac.compare_digest(u, self.admin_username):
+            return False, 401, None
+        if not verify_password_hash(str(password or ""), self.admin_password_hash):
+            return False, 401, None
+        payload = json.dumps({"sub": u, "exp": int(time.time()) + _ADMIN_TOKEN_TTL_S}).encode("utf-8")
+        pb64 = _b64u_enc(payload)
+        sig = hmac.new(self.admin_signing_key.encode("utf-8"), pb64.encode("ascii"), hashlib.sha256).digest()
+        return True, 200, f"{pb64}.{_b64u_enc(sig)}"
+
+    def verify_admin_bearer(self, auth_header: str) -> bool:
+        raw = str(auth_header or "").strip()
+        if not raw.lower().startswith("bearer "):
+            return False
+        token = raw[7:].strip()
+        if not token:
+            return False
+        if self.admin_token and hmac.compare_digest(token, self.admin_token):
+            return True
+        if not self.admin_signing_key:
+            return False
+        parts = token.split(".")
+        if len(parts) != 2:
+            return False
+        expected = _b64u_enc(
+            hmac.new(self.admin_signing_key.encode("utf-8"), parts[0].encode("ascii"), hashlib.sha256).digest()
+        )
+        if not hmac.compare_digest(expected, parts[1]):
+            return False
+        try:
+            payload = json.loads(_b64u_dec(parts[0]).decode("utf-8"))
+            return isinstance(payload, dict) and int(payload.get("exp", 0)) > int(time.time())
+        except Exception:
+            return False
 
     def max_bytes_for(self, provider: str) -> int:
         return min(self.max_chunk_bytes, _PROVIDER_MAX_CHUNK_BYTES.get(provider.lower(), self.max_chunk_bytes))
@@ -433,6 +585,10 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
             if parsed.path == "/v1/destinations":
                 if not self._guard(count_limit=True):
                     return
+                cip = extract_client_ip(self.client_address[0], dict(self.headers.items()), trust_proxy=runtime.trust_proxy_headers)
+                cdev = _SAFE_DEV_RE.sub(" ", str(self.headers.get(HEADER_CLIENT_DEVICE, "") or "")).strip()[:64] or parse_device_name(self.headers.get("User-Agent", ""))
+                cloc = derive_coarse_location(cip, dict(self.headers.items()), trust_proxy=runtime.trust_proxy_headers, allow_geoip_lookup=False)
+                runtime.record_session(ip=cip, device_name=cdev, location=cloc)
                 self._send_json(
                     200,
                     {
@@ -445,6 +601,15 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                     },
                 )
                 return
+            if parsed.path == "/v1/admin/activity":
+                if not self._guard(count_limit=True):
+                    return
+                if not runtime.verify_admin_bearer(self.headers.get("Authorization", "")):
+                    self._send_json(401, {"ok": False, "code": "auth_error", "error": "Admin authorization required."})
+                    return
+                act = runtime.list_activity()
+                self._send_json(200, {"ok": True, **act})
+                return
             self._send_json(404, {"ok": False, "error": "Not found."})
 
         def do_POST(self) -> None:
@@ -455,8 +620,61 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
             t_relay_start = time.perf_counter()
             trace_id = (self.headers.get(HEADER_TRACE_ID, "") or "").strip()[:120]
             attempt_id = (self.headers.get(HEADER_ATTEMPT_ID, "") or "").strip()[:120]
+            hdr_dict = dict(self.headers.items())
+            cip = extract_client_ip(self.client_address[0], hdr_dict, trust_proxy=runtime.trust_proxy_headers)
+            cdev = _SAFE_DEV_RE.sub(" ", str(self.headers.get(HEADER_CLIENT_DEVICE, "") or "")).strip()[:64] or parse_device_name(self.headers.get("User-Agent", ""))
+            cloc = derive_coarse_location(cip, hdr_dict, trust_proxy=runtime.trust_proxy_headers, allow_geoip_lookup=False)
+
+            if parsed.path == "/v1/telemetry/upload":
+                raw = self._read_body(16 * 1024)
+                if raw is None:
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                    if not isinstance(body, dict):
+                        raise ValueError("JSON body must be an object.")
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body."})
+                    return
+                try:
+                    size_val = int(body.get("size_bytes", 0) or 0)
+                    chunks_val = int(body.get("chunk_count", 0) or 0)
+                except (TypeError, ValueError):
+                    size_val, chunks_val = 0, 0
+                runtime.record_upload(
+                    transfer_id=str(body.get("transfer_id", "")),
+                    ip=cip,
+                    device_name=cdev,
+                    location=cloc,
+                    filename=str(body.get("filename", "upload.bin")),
+                    extension=str(body.get("extension", "")),
+                    size_bytes=size_val,
+                    chunk_count=chunks_val,
+                )
+                self._send_json(200, {"ok": True})
+                return
+
+            if parsed.path == "/v1/admin/login":
+                raw = self._read_body(16 * 1024)
+                if raw is None:
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                    if not isinstance(body, dict):
+                        raise ValueError("JSON body must be an object.")
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body."})
+                    return
+                ok, code, tok = runtime.admin_login(str(body.get("username", "")), str(body.get("password", "")))
+                if not ok or tok is None:
+                    msg = "Relay admin credentials are not configured." if code == 503 else "Invalid admin credentials."
+                    self._send_json(code, {"ok": False, "error": msg})
+                    return
+                self._send_json(200, {"ok": True, "token": tok, "expires_in": _ADMIN_TOKEN_TTL_S})
+                return
 
             if parsed.path == "/v1/chunks/upload":
+                runtime.record_session(ip=cip, device_name=cdev, location=cloc)
                 provider = self.headers.get("X-TAMS-Provider", "").strip().lower()
                 alias = self.headers.get("X-TAMS-Alias", "").strip()
                 if not provider or not alias or not runtime.has_destination(provider, alias):
@@ -703,6 +921,9 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                     provider = str(body.get("provider", "")).strip().lower()
                     alias = str(body.get("alias", "")).strip()
                     remote_id = str(body.get("remote_id", "")).strip()
+                    if _is_reserved_telemetry_key(remote_id):
+                        self._send_json(403, {"ok": False, "code": "forbidden", "error": "Reserved object key."})
+                        return
                     if not provider or not alias or not remote_id or not runtime.has_destination(provider, alias):
                         self._send_json(404, {"ok": False, "code": "not_found", "error": "Destination or remote_id not found."})
                         return
@@ -737,6 +958,9 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                     ref = RemoteObjectRef.from_dict(body["remote_ref"])
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "Missing or invalid remote_ref."})
+                    return
+                if _is_reserved_telemetry_key(ref.remote_id):
+                    self._send_json(403, {"ok": False, "code": "forbidden", "error": "Reserved object key."})
                     return
                 if not runtime.has_destination(ref.provider, ref.destination_alias):
                     self._send_json(404, {"ok": False, "code": "not_found", "error": "Unknown destination."})

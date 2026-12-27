@@ -12,8 +12,15 @@
 //   env.RELAY_RATE_LIMIT_RPM    — Optional per-IP requests/min (default 120)
 
 const HEADER_TOKEN = "x-tams-relay-token";
+const HEADER_CLIENT_DEVICE = "x-tams-client-device";
 const DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 const DEFAULT_RPM = 120;
+const TELEMETRY_PREFIX = "_telemetry/";
+const TELEMETRY_SESSIONS_PREFIX = "_telemetry/sessions/";
+const TELEMETRY_UPLOADS_PREFIX = "_telemetry/uploads/";
+const MAX_TELEMETRY_READ = 100;
+const SESSION_THROTTLE_MS = 30_000;
+const ADMIN_TOKEN_TTL_SEC = 3600;
 const PROVIDER_LIMITS = {
   discord: 8 * 1024 * 1024,
   telegram: 15 * 1024 * 1024,
@@ -23,6 +30,262 @@ const PROVIDER_LIMITS = {
 // Best-effort per-isolate sliding-window rate limiter (pair with Cloudflare WAF
 // Rate Limiting Rules for global enforcement across edge PoPs).
 const ipHits = new Map();
+const sessionWriteAt = new Map();
+
+function isReservedTelemetryKey(key) {
+  const s = String(key || "").trim();
+  if (!s) return false;
+  if (s.startsWith(TELEMETRY_PREFIX) || s.includes(`/${TELEMETRY_PREFIX}`) || s.includes("\\")) return true;
+  if (s.split("/").includes("..")) return true;
+  return false;
+}
+
+function sanitizeAscii(raw, maxLen = 64, fallback = "") {
+  const clean = String(raw || "")
+    .replace(/[^\x20-\x7E]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+  return clean || fallback;
+}
+
+function sanitizeLocationPart(raw) {
+  return String(raw || "")
+    .replace(/[^A-Za-z0-9 ,./-]+/g, "")
+    .trim()
+    .slice(0, 32);
+}
+
+function sanitizeUploadFilename(raw) {
+  const s = String(raw || "upload.bin").replace(/[\x00-\x1F\x7F]+/g, "");
+  const base = s.split(/[\\/]/).pop() || "upload.bin";
+  const cleaned = base.trim().slice(0, 180);
+  return cleaned || "upload.bin";
+}
+
+function extractFileExtension(filename) {
+  const base = sanitizeUploadFilename(filename);
+  const idx = base.lastIndexOf(".");
+  if (idx <= 0 || idx === base.length - 1) return "";
+  const ext = base.slice(idx).toLowerCase().replace(/[^a-z0-9.]+/g, "").slice(0, 20);
+  return ext.startsWith(".") ? ext : "";
+}
+
+function extractClientDevice(req) {
+  const hdr = (req.headers.get(HEADER_CLIENT_DEVICE) || "").trim();
+  if (hdr) {
+    return sanitizeAscii(hdr, 64, "TAMS Desktop");
+  }
+  const ua = req.headers.get("user-agent") || "";
+  if (!ua) return "Unknown Device";
+  let osName = "Unknown OS";
+  if (/windows/i.test(ua)) osName = "Windows";
+  else if (/mac os x|macintosh/i.test(ua)) osName = "macOS";
+  else if (/android/i.test(ua)) osName = "Android";
+  else if (/iphone|ipad|ipod/i.test(ua)) osName = "iOS";
+  else if (/linux/i.test(ua)) osName = "Linux";
+
+  let browser = "";
+  if (/edg\//i.test(ua)) browser = "Edge";
+  else if (/chrome\//i.test(ua) && !/chromium/i.test(ua)) browser = "Chrome";
+  else if (/firefox\//i.test(ua)) browser = "Firefox";
+  else if (/safari\//i.test(ua) && !/chrome/i.test(ua)) browser = "Safari";
+  else if (/python|httpx|tams/i.test(ua)) browser = "TAMS Client";
+  else if (/curl\//i.test(ua)) return "CLI Client";
+
+  if (browser && osName !== "Unknown OS") return `${osName} · ${browser}`.slice(0, 64);
+  if (browser) return browser.slice(0, 64);
+  return osName.slice(0, 64);
+}
+
+function extractCoarseLocation(req) {
+  const skip = new Set(["xx", "t1", "unknown", ""]);
+  const cf = req.cf || {};
+  const parts = [];
+  for (const raw of [cf.city, cf.region, cf.country]) {
+    const clean = sanitizeLocationPart(raw);
+    if (clean && !skip.has(clean.toLowerCase())) parts.push(clean);
+  }
+  if (!parts.length) {
+    const countryHdr = sanitizeLocationPart(req.headers.get("cf-ipcountry") || "");
+    if (countryHdr && !skip.has(countryHdr.toLowerCase())) parts.push(countryHdr);
+  }
+  return parts.length ? parts.join(", ").slice(0, 64) : "Unknown";
+}
+
+function b64UrlEncode(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function b64UrlDecode(str) {
+  const padded = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+  const mod = padded.length % 4;
+  const fixed = mod ? padded + "=".repeat(4 - mod) : padded;
+  const bin = atob(fixed);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function hexToBytes(hex) {
+  const clean = String(hex || "").trim();
+  if (!clean || clean.length % 2 !== 0 || /[^0-9a-fA-F]/.test(clean)) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i += 1) out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function bytesToHex(bytes) {
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyPbkdf2Sha256(password, encoded) {
+  const parts = String(encoded || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2_sha256") return false;
+  const iterations = Number.parseInt(parts[1], 10);
+  if (Number.isNaN(iterations) || iterations < 10000 || iterations > 100000) return false;
+  const salt = hexToBytes(parts[2]);
+  const expectedHex = parts[3].toLowerCase();
+  if (!salt || expectedHex.length !== 64) return false;
+  try {
+    const keyMat = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(String(password || "")),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+      keyMat,
+      256
+    );
+    return timingSafeEqual(bytesToHex(bits), expectedHex);
+  } catch {
+    return false;
+  }
+}
+
+async function signAdminToken(username, signingKey) {
+  const payload = { sub: String(username), exp: Math.floor(Date.now() / 1000) + ADMIN_TOKEN_TTL_SEC };
+  const payloadB64 = b64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(String(signingKey)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64)));
+  return `${payloadB64}.${b64UrlEncode(sig)}`;
+}
+
+async function verifyAdminToken(token, signingKey) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 2) return null;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(String(signingKey)),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const expectedSig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(parts[0])));
+    if (!timingSafeEqual(b64UrlEncode(expectedSig), parts[1])) return null;
+    const payload = JSON.parse(new TextDecoder().decode(b64UrlDecode(parts[0])));
+    if (!payload || typeof payload.exp !== "number" || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+async function recordGuestSession(env, ip, deviceName, location, force = false) {
+  if (!env.TAMS_BUCKET) return;
+  const cleanIp = sanitizeAscii(ip, 64, "unknown");
+  const cleanDev = sanitizeAscii(deviceName, 64, "Unknown Device");
+  const cleanLoc = sanitizeAscii(location, 64, "Unknown");
+  const throttleKey = `${cleanIp}|${cleanDev}`;
+  const now = Date.now();
+  if (!force) {
+    const last = sessionWriteAt.get(throttleKey) || 0;
+    if (now - last < SESSION_THROTTLE_MS) return;
+  }
+  sessionWriteAt.set(throttleKey, now);
+  if (sessionWriteAt.size > 2000) {
+    const oldest = sessionWriteAt.keys().next().value;
+    if (oldest !== undefined) sessionWriteAt.delete(oldest);
+  }
+  try {
+    const idHash = (await sha256Hex(new TextEncoder().encode(throttleKey))).slice(0, 24);
+    const key = `${TELEMETRY_SESSIONS_PREFIX}${idHash}.json`;
+    const record = {
+      ip: cleanIp,
+      device_name: cleanDev,
+      location: cleanLoc,
+      last_seen_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    };
+    await env.TAMS_BUCKET.put(key, JSON.stringify(record), {
+      httpMetadata: { contentType: "application/json; charset=utf-8" },
+    });
+  } catch {
+    // Non-blocking best-effort telemetry write.
+  }
+}
+
+async function recordUploadMetadata(env, req, clientIp, body) {
+  if (!env.TAMS_BUCKET) return false;
+  const transferId = safeSegment(body && body.transfer_id ? body.transfer_id : `tx-${Date.now()}`, `tx-${Date.now()}`);
+  const filename = sanitizeUploadFilename(body && body.filename ? body.filename : "upload.bin");
+  const rawExt = body && typeof body.extension === "string" ? body.extension.trim().toLowerCase() : "";
+  const extension = (rawExt && rawExt.startsWith(".") ? rawExt.replace(/[^a-z0-9.]+/g, "").slice(0, 20) : extractFileExtension(filename));
+  const sizeBytes = Math.max(0, Math.floor(Number(body && body.size_bytes) || 0));
+  const chunkCount = Math.max(0, Math.floor(Number(body && body.chunk_count) || 0));
+  const deviceName = extractClientDevice(req);
+  const location = extractCoarseLocation(req);
+  const now = Date.now();
+  const revTs = String(Math.max(0, 9999999999999 - now)).padStart(13, "0");
+  const key = `${TELEMETRY_UPLOADS_PREFIX}${revTs}_${transferId}.json`;
+  const record = {
+    transfer_id: transferId,
+    ip: sanitizeAscii(clientIp, 64, "unknown"),
+    device_name: deviceName,
+    location,
+    filename,
+    extension,
+    size_bytes: sizeBytes,
+    chunk_count: chunkCount,
+    uploaded_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, "Z"),
+  };
+  await env.TAMS_BUCKET.put(key, JSON.stringify(record), {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  });
+  await recordGuestSession(env, clientIp, deviceName, location, true);
+  return true;
+}
+
+async function listTelemetryObjects(env, prefix, sortField) {
+  if (!env.TAMS_BUCKET || typeof env.TAMS_BUCKET.list !== "function") return [];
+  const listed = await env.TAMS_BUCKET.list({ prefix, limit: MAX_TELEMETRY_READ });
+  const objs = Array.isArray(listed && listed.objects) ? listed.objects : [];
+  const results = await Promise.all(
+    objs.slice(0, MAX_TELEMETRY_READ).map(async (o) => {
+      try {
+        const res = await env.TAMS_BUCKET.get(o.key);
+        if (!res) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    })
+  );
+  return results
+    .filter((r) => r && typeof r === "object")
+    .sort((a, b) => String(b[sortField] || "").localeCompare(String(a[sortField] || "")));
+}
 
 // Best-effort per-isolate idempotency receipt cache + singleflight coordinator.
 // NOTE: Only R2 uploads (checked via env.TAMS_BUCKET.head()) survive Worker isolate restarts.
@@ -311,6 +574,10 @@ async function handleUpload(req, env, maxGlobal, ctx) {
       return jsonResp(404, { ok: false, code: "not_found", error: "R2 binding not configured." });
     }
     const key = buildR2Key(transferId, chunkId);
+    if (isReservedTelemetryKey(key)) {
+      finishOp({ ok: false, status: 403, body: { ok: false, code: "forbidden", error: "Reserved object key." } });
+      return jsonResp(403, { ok: false, code: "forbidden", error: "Reserved object key." });
+    }
     const upStart = performance.now();
     if (operationId && typeof env.TAMS_BUCKET.head === "function") {
       const head = await env.TAMS_BUCKET.head(key);
@@ -483,6 +750,7 @@ async function handleDownload(ref, env) {
   const remoteId = String(ref.remote_id || "");
 
   if (provider === "r2") {
+    if (isReservedTelemetryKey(remoteId)) return jsonResp(403, { ok: false, code: "forbidden", error: "Reserved object key." });
     if (!env.TAMS_BUCKET) return jsonResp(404, { ok: false, code: "not_found", error: "R2 binding not configured." });
     const obj = await env.TAMS_BUCKET.get(remoteId);
     if (!obj) return jsonResp(404, { ok: false, code: "not_found", error: "R2 object not found." });
@@ -540,6 +808,7 @@ async function handleLookup(body, env) {
   const remoteId = String(body.remote_id || "");
 
   if (provider === "r2") {
+    if (isReservedTelemetryKey(remoteId)) return jsonResp(403, { ok: false, code: "forbidden", error: "Reserved object key." });
     if (!env.TAMS_BUCKET) return jsonResp(404, { ok: false, code: "not_found", error: "R2 binding not configured." });
     const head = await env.TAMS_BUCKET.head(remoteId);
     if (!head) return jsonResp(404, { ok: false, code: "not_found", error: "R2 object not found." });
@@ -602,6 +871,7 @@ async function handleDelete(ref, env) {
   const remoteId = String(ref.remote_id || "");
 
   if (provider === "r2") {
+    if (isReservedTelemetryKey(remoteId)) return jsonResp(403, { ok: false, code: "forbidden", error: "Reserved object key." });
     if (!env.TAMS_BUCKET) return jsonResp(404, { ok: false, code: "not_found", error: "R2 binding not configured." });
     await env.TAMS_BUCKET.delete(remoteId);
     return jsonResp(200, { ok: true });
@@ -633,10 +903,15 @@ async function handleDelete(ref, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, execCtx) {
     const url = new URL(request.url);
     const maxGlobal = Number.parseInt(env.RELAY_MAX_CHUNK_BYTES || String(DEFAULT_MAX_CHUNK_BYTES), 10) || DEFAULT_MAX_CHUNK_BYTES;
     const rpm = Number.parseInt(env.RELAY_RATE_LIMIT_RPM || String(DEFAULT_RPM), 10) || DEFAULT_RPM;
+    const scheduleBg = (fn) => {
+      if (execCtx && typeof execCtx.waitUntil === "function") {
+        execCtx.waitUntil(fn());
+      }
+    };
 
     if (request.method === "GET" && url.pathname === "/v1/health") {
       return jsonResp(200, {
@@ -678,13 +953,70 @@ export default {
 
     try {
       if (request.method === "GET" && url.pathname === "/v1/destinations") {
+        scheduleBg(() => recordGuestSession(env, clientIp, extractClientDevice(request), extractCoarseLocation(request), false));
         return jsonResp(200, {
           ok: true,
           destinations: listDestinations(env),
           limits: { max_chunk_bytes: maxGlobal, rate_limit_rpm: rpm },
         });
       }
+      if (request.method === "POST" && url.pathname === "/v1/telemetry/upload") {
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object") return jsonResp(400, { ok: false, error: "Invalid JSON body." });
+        await recordUploadMetadata(env, request, clientIp, body);
+        return jsonResp(200, { ok: true });
+      }
+      if (request.method === "POST" && url.pathname === "/v1/admin/login") {
+        const admUser = typeof env.ADMIN_USERNAME === "string" ? env.ADMIN_USERNAME.trim() : "";
+        const admHash = typeof env.ADMIN_PASSWORD_HASH === "string" ? env.ADMIN_PASSWORD_HASH.trim() : "";
+        const admKey = typeof env.ADMIN_SIGNING_KEY === "string" ? env.ADMIN_SIGNING_KEY.trim() : "";
+        if (!admUser || !admHash || !admKey) {
+          return jsonResp(503, { ok: false, error: "Relay admin credentials are not configured." });
+        }
+        const body = await request.json().catch(() => null);
+        const u = body && typeof body.username === "string" ? body.username.trim() : "";
+        const p = body && typeof body.password === "string" ? body.password : "";
+        if (!u || !p || !timingSafeEqual(u, admUser) || !(await verifyPbkdf2Sha256(p, admHash))) {
+          return jsonResp(401, { ok: false, error: "Invalid admin credentials." });
+        }
+        const token = await signAdminToken(admUser, admKey);
+        return jsonResp(200, { ok: true, token, expires_in: ADMIN_TOKEN_TTL_SEC });
+      }
+      if (request.method === "GET" && url.pathname === "/v1/admin/activity") {
+        const authHdr = request.headers.get("authorization") || "";
+        const prefix = "bearer ";
+        const authTok = authHdr.toLowerCase().startsWith(prefix) ? authHdr.slice(prefix.length).trim() : "";
+        const admKey = typeof env.ADMIN_SIGNING_KEY === "string" ? env.ADMIN_SIGNING_KEY.trim() : "";
+        const staticTok = typeof env.RELAY_ADMIN_TOKEN === "string" ? env.RELAY_ADMIN_TOKEN.trim() : "";
+        let authed = false;
+        if (authTok && staticTok && timingSafeEqual(authTok, staticTok)) authed = true;
+        else if (authTok && admKey && (await verifyAdminToken(authTok, admKey))) authed = true;
+        if (!authed) return jsonResp(401, { ok: false, code: "auth_error", error: "Admin authorization required." });
+        const [rawSessions, rawUploads] = await Promise.all([
+          listTelemetryObjects(env, TELEMETRY_SESSIONS_PREFIX, "last_seen_at"),
+          listTelemetryObjects(env, TELEMETRY_UPLOADS_PREFIX, "uploaded_at"),
+        ]);
+        const sessions = rawSessions.map((s) => ({
+          ip: sanitizeAscii(s.ip, 64, "unknown"),
+          device_name: sanitizeAscii(s.device_name, 64, "Unknown Device"),
+          location: sanitizeAscii(s.location, 64, "Unknown"),
+          last_seen_at: String(s.last_seen_at || ""),
+        }));
+        const uploads = rawUploads.map((u) => ({
+          transfer_id: String(u.transfer_id || ""),
+          ip: sanitizeAscii(u.ip, 64, "unknown"),
+          device_name: sanitizeAscii(u.device_name, 64, "Unknown Device"),
+          location: sanitizeAscii(u.location, 64, "Unknown"),
+          filename: sanitizeUploadFilename(u.filename),
+          extension: String(u.extension || "").slice(0, 20),
+          size_bytes: Math.max(0, Math.floor(Number(u.size_bytes) || 0)),
+          chunk_count: Math.max(0, Math.floor(Number(u.chunk_count) || 0)),
+          uploaded_at: String(u.uploaded_at || ""),
+        }));
+        return jsonResp(200, { ok: true, sessions, uploads });
+      }
       if (request.method === "POST" && url.pathname === "/v1/chunks/upload") {
+        scheduleBg(() => recordGuestSession(env, clientIp, extractClientDevice(request), extractCoarseLocation(request), false));
         return await handleUpload(request, env, maxGlobal, ctx);
       }
       if (request.method === "POST" && url.pathname === "/v1/chunks/download") {

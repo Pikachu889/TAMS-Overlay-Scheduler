@@ -55,6 +55,38 @@ DEFAULT_ADMIN_PASSWORD_HASH = (
 )
 
 GUEST_RECORD_KEYS: frozenset[str] = frozenset({"ip", "device_name", "location", "last_seen_at"})
+GUEST_UPLOAD_RECORD_KEYS: frozenset[str] = frozenset(
+    {
+        "transfer_id",
+        "ip",
+        "device_name",
+        "location",
+        "filename",
+        "extension",
+        "size_bytes",
+        "chunk_count",
+        "uploaded_at",
+    }
+)
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1F\x7F]+")
+_EXT_SAFE_RE = re.compile(r"[^a-z0-9.]+")
+
+
+def sanitize_upload_filename(raw: str) -> str:
+    """Return basename-only upload filename stripped of paths and control chars."""
+    s = _CTRL_CHARS_RE.sub("", str(raw or "upload.bin"))
+    base = s.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return (base[:180] if base else "upload.bin")
+
+
+def extract_file_extension(filename: str) -> str:
+    """Return lowercase file extension (e.g. '.pdf', '.zip') or empty string."""
+    base = sanitize_upload_filename(filename)
+    idx = base.rfind(".")
+    if idx <= 0 or idx == len(base) - 1:
+        return ""
+    ext = _EXT_SAFE_RE.sub("", base[idx:].lower())[:20]
+    return ext if ext.startswith(".") else ""
 
 _SAFE_LOC_RE = re.compile(r"[^A-Za-z0-9 ,./-]+")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -789,6 +821,143 @@ class GuestActivityStore:
                 "device_name": str(r["device_name"]),
                 "location": str(r["location"]),
                 "last_seen_at": str(r["last_seen_at"]),
+            }
+            for r in rows
+        ]
+
+
+class GuestUploadLogStore:
+    """Separate SQLite store for restricted read-only guest upload metadata.
+
+    Stores ONLY ``transfer_id``, ``ip``, ``device_name``, ``location``,
+    basename-only ``filename``, lowercase ``extension``, ``size_bytes``,
+    ``chunk_count``, and ``uploaded_at``. Never stores file contents, local
+    paths, chunk keys, remote URLs, or download tokens.
+    """
+
+    MAX_ROWS = 200
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self._lock = threading.Lock()
+        self._init_db()
+
+    def _init_db(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS guest_upload_logs (
+                    transfer_id TEXT PRIMARY KEY,
+                    ip TEXT NOT NULL,
+                    device_name TEXT NOT NULL,
+                    location TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    extension TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    chunk_count INTEGER NOT NULL,
+                    uploaded_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    def record_upload(
+        self,
+        *,
+        transfer_id: str,
+        ip: str,
+        device_name: str,
+        location: str,
+        filename: str,
+        size_bytes: int,
+        chunk_count: int = 0,
+        extension: str | None = None,
+    ) -> dict[str, Any]:
+        """Record a metadata-only upload log entry (never raw file bytes or paths)."""
+        clean_tid = _CTRL_CHARS_RE.sub("", str(transfer_id or "")).strip()[:120]
+        if not clean_tid:
+            clean_tid = f"tx-{int(time.time() * 1000)}"
+        clean_ip = str(ip or "unknown").strip()[:64] or "unknown"
+        clean_dev = str(device_name or "Unknown Device").strip()[:64] or "Unknown Device"
+        clean_loc = (
+            _SAFE_LOC_RE.sub("", str(location or "Unknown").strip())[:_MAX_LOCATION_LEN].strip(" ,")
+            or "Unknown"
+        )
+        clean_name = sanitize_upload_filename(filename)
+        if extension is not None and str(extension).strip():
+            raw_ext = str(extension).strip().lower()
+            clean_ext = _EXT_SAFE_RE.sub("", raw_ext)[:20] if raw_ext.startswith(".") else extract_file_extension(clean_name)
+        else:
+            clean_ext = extract_file_extension(clean_name)
+        clean_size = max(0, int(size_bytes or 0))
+        clean_chunks = max(0, int(chunk_count or 0))
+        now = _utc_now_iso()
+        with self._lock, contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute(
+                """
+                INSERT INTO guest_upload_logs (
+                    transfer_id, ip, device_name, location, filename,
+                    extension, size_bytes, chunk_count, uploaded_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(transfer_id) DO UPDATE SET
+                    size_bytes=excluded.size_bytes,
+                    chunk_count=excluded.chunk_count,
+                    uploaded_at=excluded.uploaded_at
+                """,
+                (clean_tid, clean_ip, clean_dev, clean_loc, clean_name, clean_ext, clean_size, clean_chunks, now),
+            )
+            conn.execute(
+                """
+                DELETE FROM guest_upload_logs
+                WHERE transfer_id NOT IN (
+                    SELECT transfer_id FROM guest_upload_logs
+                    ORDER BY uploaded_at DESC
+                    LIMIT ?
+                )
+                """,
+                (self.MAX_ROWS,),
+            )
+            conn.commit()
+        return {
+            "transfer_id": clean_tid,
+            "ip": clean_ip,
+            "device_name": clean_dev,
+            "location": clean_loc,
+            "filename": clean_name,
+            "extension": clean_ext,
+            "size_bytes": clean_size,
+            "chunk_count": clean_chunks,
+            "uploaded_at": now,
+        }
+
+    def list_uploads(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Return strictly metadata-only upload records (exact allowlisted keys)."""
+        cap = max(1, min(int(limit), self.MAX_ROWS))
+        with self._lock, contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT transfer_id, ip, device_name, location, filename,
+                       extension, size_bytes, chunk_count, uploaded_at
+                FROM guest_upload_logs
+                ORDER BY uploaded_at DESC
+                LIMIT ?
+                """,
+                (cap,),
+            ).fetchall()
+        return [
+            {
+                "transfer_id": str(r["transfer_id"]),
+                "ip": str(r["ip"]),
+                "device_name": str(r["device_name"]),
+                "location": str(r["location"]),
+                "filename": str(r["filename"]),
+                "extension": str(r["extension"]),
+                "size_bytes": int(r["size_bytes"] or 0),
+                "chunk_count": int(r["chunk_count"] or 0),
+                "uploaded_at": str(r["uploaded_at"]),
             }
             for r in rows
         ]

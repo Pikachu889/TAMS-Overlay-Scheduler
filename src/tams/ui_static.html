@@ -1243,7 +1243,7 @@
               <p class="page-subtitle">Anonymous aggregate transfer outcomes kept strictly separate from restricted guest session records.</p>
             </div>
             <div class="page-header-actions">
-              <button class="sec" type="button" onclick="loadAdminActivitySummary();loadGuestActivity()">Refresh</button>
+              <button class="sec" type="button" onclick="loadAdminActivitySummary();loadGuestActivity();loadGuestUploads()">Refresh</button>
             </div>
           </div>
 
@@ -1279,7 +1279,7 @@
               <h2 style="margin:0">Guest Session Activity</h2>
               <div style="display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center">
                 <span class="admin-scope-pill is-restricted">Restricted · Identifiable · Not Anonymous</span>
-                <button type="button" class="sec btn-sm" onclick="loadGuestActivity()">Refresh</button>
+                <button type="button" class="sec btn-sm" onclick="loadGuestActivity();loadGuestUploads()">Refresh</button>
               </div>
             </div>
             <p class="guest-privacy-note">Separate restricted log — <strong>not anonymous</strong> and <strong>excluded from all exports and diagnostics</strong>. Records only client IP address, coarse device label (OS/browser), coarse location (city/region/country via trusted proxy headers or coarse IP geolocation when enabled), and last-seen time. No filenames, file contents, cookies, raw headers, lat/lon, ISP/ASN, GPS, or browsing history are stored.</p>
@@ -1288,6 +1288,24 @@
                 <caption class="sr-only">Restricted guest session activity showing IP address, device name, coarse location, and last seen timestamp</caption>
                 <thead><tr><th scope="col">IP Address</th><th scope="col">Device</th><th scope="col">Coarse Location</th><th scope="col">Last Seen</th></tr></thead>
                 <tbody><tr><td colspan="4" style="color:var(--muted)">Sign in to view guest sessions.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="adminGuestUploadsCard" class="card admin-restricted-card" style="margin-top:var(--space-4)">
+            <div class="panel-head-inline" style="margin-bottom:var(--space-2)">
+              <h2 style="margin:0">Guest File Upload Log</h2>
+              <div style="display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center">
+                <span class="admin-scope-pill is-restricted">Restricted · Metadata Only · No File Access</span>
+                <button type="button" class="sec btn-sm" onclick="loadGuestActivity();loadGuestUploads()">Refresh</button>
+              </div>
+            </div>
+            <p class="guest-privacy-note">Read-only metadata log of files uploaded by guest users (synced via the configured relay when signed in). Records filename, extension, size, client IP, coarse device, coarse location, and timestamp. <strong>Admin cannot view, preview, or download user files.</strong> Excluded from exports and diagnostics.</p>
+            <div class="table-wrap">
+              <table id="adminGuestUploadsTable">
+                <caption class="sr-only">Restricted metadata-only log of guest uploaded files showing filename, extension, size, IP address, device, location, and upload timestamp</caption>
+                <thead><tr><th scope="col">Filename</th><th scope="col">Extension</th><th scope="col">Size</th><th scope="col">IP Address</th><th scope="col">Device</th><th scope="col">Location</th><th scope="col">Uploaded At</th></tr></thead>
+                <tbody><tr><td colspan="7" style="color:var(--muted)">Sign in to view guest upload metadata.</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1368,6 +1386,7 @@
             <strong>Browse files</strong>
             <span class="studio-caption">or drop files here · up to 512 MiB per file</span>
           </button>
+          <p id="uploadElevatedNote" class="note" role="status" hidden style="margin:var(--space-2) 0 0;color:var(--warn,#d97706)">Running as Administrator — Windows blocks drag-and-drop from File Explorer into elevated windows. Use Browse files or relaunch TAMS normally.</p>
           <input id="filePicker" type="file" multiple hidden aria-label="Choose files to upload" />
           <div id="selectedFilesWrap" hidden>
             <div class="upload-selection-head">
@@ -1954,6 +1973,8 @@
       if (diagCopy) diagCopy.hidden = true;
       const gt = document.querySelector('#adminGuestTable tbody');
       if (gt) gt.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">Sign in to view guest sessions.</td></tr>';
+      const gu = document.querySelector('#adminGuestUploadsTable tbody');
+      if (gu) gu.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">Sign in to view guest upload metadata.</td></tr>';
       const ab = document.querySelector('#adminActivityBucketTable tbody');
       if (ab) ab.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">Sign in to view aggregate summary.</td></tr>';
       const pt = document.querySelector('#adminProviderTable tbody');
@@ -2150,6 +2171,25 @@
         ).join('');
       } catch {}
     }
+    async function loadGuestUploads() {
+      const tb = document.querySelector('#adminGuestUploadsTable tbody');
+      if (!tb || !window._adminAuthenticated) return;
+      try {
+        const res = await _adminFetch('/api/admin/guest_uploads');
+        if (!res) return;
+        const d = await res.json();
+        if (!d.ok) return;
+        const rows = Array.isArray(d.uploads) ? d.uploads : [];
+        if (!rows.length) {
+          tb.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">No guest uploads logged yet.</td></tr>';
+          return;
+        }
+        tb.innerHTML = rows.map(u => {
+          const ext = u.extension ? _escHtml(u.extension) : '(none)';
+          return `<tr><td>${_escHtml(u.filename)}</td><td><code>${ext}</code></td><td class="studio-metric">${_escHtml(formatBytes(u.size_bytes))}</td><td><code>${_escHtml(u.ip)}</code></td><td>${_escHtml(u.device_name)}</td><td>${_escHtml(u.location)}</td><td>${_escHtml(formatDate(u.uploaded_at))}</td></tr>`;
+        }).join('');
+      } catch {}
+    }
     async function previewAdminDiagnostics(btn) {
       const box = document.getElementById('adminDiagPreviewBox');
       const pre = document.getElementById('adminDiagPreviewText');
@@ -2274,7 +2314,7 @@
       if (_activeAdminView === 'visualizer') initVisualizerIfNeeded();
       if (_activeAdminView === 'availability') loadAvailabilityMonitor();
       if (_activeAdminView === 'experiments' || _activeAdminView === 'reports') loadDashboard();
-      if (_activeAdminView === 'activity') { loadAdminActivitySummary(); loadGuestActivity(); }
+      if (_activeAdminView === 'activity') { loadAdminActivitySummary(); loadGuestActivity(); loadGuestUploads(); }
     }
     async function loadAvailabilityMonitor() {
       if (!window._adminAuthenticated) return;
@@ -3548,15 +3588,98 @@
       if (e.target.files && e.target.files.length) uploadBrowserFiles(e.target.files);
       e.target.value = ''; // allow re-selecting same file cleanly
     });
-    _uploadDialog.addEventListener('dragover', (e) => {
-      if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-      dz.classList.toggle('dragover', dz.contains(e.target) && !dz.disabled);
-    });
-    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-    _uploadDialog.addEventListener('drop', (e) => {
+
+    function _hasDraggedFiles(dt) {
+      if (!dt) return false;
+      if (dt.files && dt.files.length > 0) return true;
+      const types = Array.from(dt.types || []);
+      if (types.includes('Files') || types.includes('application/x-moz-file')) return true;
+      if (dt.items) {
+        for (const it of Array.from(dt.items)) {
+          if (it && it.kind === 'file') return true;
+        }
+      }
+      return false;
+    }
+
+    function _extractDroppedFiles(dt) {
+      if (!dt) return [];
+      if (dt.files && dt.files.length > 0) return [...dt.files];
+      const out = [];
+      if (dt.items) {
+        for (const it of Array.from(dt.items)) {
+          if (it && it.kind === 'file' && typeof it.getAsFile === 'function') {
+            const f = it.getAsFile();
+            if (f) out.push(f);
+          }
+        }
+      }
+      return out;
+    }
+
+    let _windowDragDepth = 0;
+    window._lastHtmlDropAt = 0;
+    window._tamsAcceptNativeDrop = function (items) {
+      if (!Array.isArray(items) || !items.length) return;
+      if (Date.now() - (window._lastHtmlDropAt || 0) < 400) return;
+      if (_uploadSubmitting || _uploadRetry) return;
+      if (_shellView && _shellView.startsWith('admin:')) return;
+      if (!_uploadDialog.open) openUploadDialog();
+      if (document.getElementById('uploadDraft').hidden) showUploadDraft();
+      let added = 0;
+      for (const it of items) {
+        if (!it || !it.source_path || !it.filename) continue;
+        appendSelectedUpload({
+          filename: String(it.filename),
+          size_bytes: Math.max(0, Number(it.size_bytes) || 0),
+          source_path: String(it.source_path),
+        });
+        added += 1;
+      }
+      if (added > 0) {
+        setUploadFeedback('');
+        renderSelectedFiles();
+      }
+    };
+
+    window.addEventListener('dragenter', (e) => {
+      if (!_hasDraggedFiles(e.dataTransfer)) return;
       e.preventDefault();
-      dz.classList.remove('dragover');
-      if (!document.getElementById('uploadDraft').hidden && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
+      _windowDragDepth += 1;
+      document.body.classList.add('is-file-dragging');
+      if (dz && !_uploadDialog.open) dz.classList.add('dragover');
+    });
+    window.addEventListener('dragover', (e) => {
+      if (!_hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'copy'; } catch {}
+      document.body.classList.add('is-file-dragging');
+      if (dz) dz.classList.toggle('dragover', !dz.disabled && (dz.contains(e.target) || _uploadDialog.contains(e.target)));
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (!_hasDraggedFiles(e.dataTransfer)) return;
+      _windowDragDepth = Math.max(0, _windowDragDepth - 1);
+      if (_windowDragDepth === 0 || (!e.relatedTarget && e.clientX <= 0 && e.clientY <= 0)) {
+        _windowDragDepth = 0;
+        document.body.classList.remove('is-file-dragging');
+        if (dz) dz.classList.remove('dragover');
+      }
+    });
+    window.addEventListener('drop', (e) => {
+      if (!_hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      _windowDragDepth = 0;
+      document.body.classList.remove('is-file-dragging');
+      if (dz) dz.classList.remove('dragover');
+      const files = _extractDroppedFiles(e.dataTransfer);
+      if (!files.length) return;
+      window._lastHtmlDropAt = Date.now();
+      if (_uploadSubmitting || _uploadRetry) return;
+      if (_shellView && _shellView.startsWith('admin:')) return;
+      if (!_uploadDialog.open) openUploadDialog();
+      if (document.getElementById('uploadDraft').hidden) showUploadDraft();
+      uploadBrowserFiles(files);
     });
 
     function renderChart(samples) {
@@ -4022,6 +4145,8 @@
         if (!data.ok) return;
         const caps = data.capabilities || {};
         const bg = data.background_transfers || {};
+        const elevNote = document.getElementById('uploadElevatedNote');
+        if (elevNote) elevNote.hidden = !caps.running_elevated;
         if (capEl) {
           capEl.innerHTML = [
             `<div class="desktop-cap-row"><span><strong>Background transfers</strong> · ${bg.active_count || 0} active, ${bg.queued_count || 0} queued</span>${renderStatusBadge(caps.background_transfers ? 'available' : 'unavailable')}</div>`,

@@ -94,6 +94,16 @@ def _powershell_exe() -> str | None:
     return shutil.which("powershell") or shutil.which("powershell.exe")
 
 
+def is_running_elevated() -> bool:
+    """Return True if the current Windows process is running elevated (Run as Administrator)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
 def desktop_capabilities(
     platform_name: str | None = None,
     *,
@@ -110,6 +120,7 @@ def desktop_capabilities(
         "window_host": "webview2" if is_native_win else "browser",
         "webview2_available": wv_avail,
         "webview2_version": wv_ver,
+        "running_elevated": is_running_elevated(),
         "custom_title_bar": False,
         "remembered_window_bounds": is_native_win,
         "title_bar_note": (

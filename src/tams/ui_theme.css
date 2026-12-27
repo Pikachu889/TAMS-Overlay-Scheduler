@@ -537,8 +537,22 @@ a:hover {
   color: var(--text);
 }
 
+.dropzone > * {
+  pointer-events: none;
+}
+
 .dropzone strong {
   color: var(--text);
+}
+
+body.is-file-dragging #shellContent {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+}
+
+body.is-file-dragging .dropzone {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* File rows & destination items */

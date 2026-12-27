@@ -36,26 +36,35 @@ from tams.adapters import (
     DiscordWebhookAdapter,
     RelayProviderAdapter,
     TelegramBotAdapter,
+    client_device_label,
+    fetch_relay_admin_activity,
     fetch_relay_destinations,
     load_bundled_default_relay_url,
+    relay_admin_login,
+    report_relay_upload_metadata,
     validate_relay_url,
 )
 from tams.activity import ActivityStore
 from tams.admin_auth import (
     ADMIN_SESSION_COOKIE,
     ENV_HOST,
+    GUEST_RECORD_KEYS,
+    GUEST_UPLOAD_RECORD_KEYS,
     AdminAuthManager,
     GuestActivityStore,
+    GuestUploadLogStore,
     _DEFAULT_GEOIP_CACHE,
     _parse_ip,
     derive_coarse_location,
     extract_client_ip,
+    extract_file_extension,
     extract_session_cookie,
     geoip_lookup_enabled,
     load_admin_env_file,
     parse_device_name,
     resolve_guest_ip_and_location,
     resolve_loopback_ip_enabled,
+    sanitize_upload_filename,
     trust_proxy_headers_enabled,
     warm_self_geoip_async,
 )
@@ -1527,6 +1536,9 @@ class TransferService:
         self.trace_store = TraceStore(max_entries=500)
         self.admin_auth = AdminAuthManager()
         self.guest_activity = GuestActivityStore(db_path)
+        self.guest_upload_logs = GuestUploadLogStore(db_path)
+        self._reported_upload_telemetry: set[str] = set()
+        self._relay_admin_tokens: dict[str, str] = {}
         self._guest_throttle: dict[tuple[str, str], float] = {}
         self._guest_throttle_lock = threading.Lock()
         self._guest_enrich_inflight: set[tuple[str, str]] = set()
@@ -4735,6 +4747,57 @@ class TransferService:
                 "updated_at": job.updated_at,
             }
         )
+        if job.state in ("uploaded", "verified") and job.bytes_uploaded > 0:
+            should_report = False
+            with self._lock:
+                if job.transfer_id not in self._reported_upload_telemetry:
+                    self._reported_upload_telemetry.add(job.transfer_id)
+                    if len(self._reported_upload_telemetry) > 1000:
+                        self._reported_upload_telemetry.clear()
+                    should_report = True
+            if should_report:
+                try:
+                    recent_sessions = self.guest_activity.list_sessions(limit=1)
+                    if recent_sessions:
+                        s_ip = recent_sessions[0]["ip"]
+                        s_dev = recent_sessions[0]["device_name"]
+                        s_loc = recent_sessions[0]["location"]
+                    else:
+                        s_ip = "127.0.0.1"
+                        s_dev = client_device_label()
+                        s_loc = "Local"
+                    self.guest_upload_logs.record_upload(
+                        transfer_id=job.transfer_id,
+                        ip=s_ip,
+                        device_name=s_dev,
+                        location=s_loc,
+                        filename=job.filename,
+                        size_bytes=job.size_bytes,
+                        chunk_count=job.chunk_count,
+                    )
+                except Exception:
+                    pass
+                if job.mode != "mock":
+                    r_url = self.effective_relay_url()
+                    if r_url:
+                        r_tok = self.effective_relay_token()
+                        tid_c = job.transfer_id
+                        fn_c = job.filename
+                        sz_c = job.size_bytes
+                        cc_c = job.chunk_count
+                        threading.Thread(
+                            target=report_relay_upload_metadata,
+                            kwargs={
+                                "relay_url": r_url,
+                                "transfer_id": tid_c,
+                                "filename": fn_c,
+                                "size_bytes": sz_c,
+                                "chunk_count": cc_c,
+                                "access_token": r_tok,
+                            },
+                            name="tams-upload-telemetry",
+                            daemon=True,
+                        ).start()
 
     def list_recoverable_sessions(self) -> dict[str, Any]:
         """Detect and diagnose unfinished transfers for crash-safe session recovery."""
@@ -5311,6 +5374,7 @@ PROTECTED_ADMIN_GET_PATHS: frozenset[str] = frozenset(
         "/api/admin/summary",
         "/api/admin/activity_summary",
         "/api/admin/guest_activity",
+        "/api/admin/guest_uploads",
         "/api/admin/traces",
         "/api/dashboard",
         "/api/dashboard/export",
@@ -5489,13 +5553,86 @@ def make_handler(service: TransferService):
             if parsed.path in PROTECTED_ADMIN_GET_PATHS:
                 if not self._require_admin():
                     return
-                if parsed.path == "/api/admin/guest_activity":
+                if parsed.path in ("/api/admin/guest_activity", "/api/admin/guest_uploads"):
+                    local_tok = extract_session_cookie(self.headers.get("Cookie"))
+                    relay_adm_tok = None
+                    if local_tok:
+                        with service._lock:
+                            relay_adm_tok = service._relay_admin_tokens.get(local_tok)
+                    relay_data = None
+                    relay_url = service.effective_relay_url()
+                    if relay_url and relay_adm_tok:
+                        relay_data = fetch_relay_admin_activity(
+                            relay_url,
+                            admin_token=relay_adm_tok,
+                            access_token=service.effective_relay_token(),
+                        )
+                    if parsed.path == "/api/admin/guest_activity":
+                        merged_s: dict[tuple[str, str], dict[str, str]] = {}
+                        for src_list in (
+                            service.guest_activity.list_sessions(limit=100),
+                            (relay_data.get("sessions") or []) if relay_data else [],
+                        ):
+                            for s in src_list:
+                                if not isinstance(s, dict):
+                                    continue
+                                row = {
+                                    "ip": str(s.get("ip") or "unknown")[:64],
+                                    "device_name": str(s.get("device_name") or "Unknown Device")[:64],
+                                    "location": str(s.get("location") or "Unknown")[:64],
+                                    "last_seen_at": str(s.get("last_seen_at") or ""),
+                                }
+                                k = (row["ip"], row["device_name"])
+                                prev = merged_s.get(k)
+                                if prev is None or row["last_seen_at"] > prev["last_seen_at"]:
+                                    merged_s[k] = {gk: row[gk] for gk in ("ip", "device_name", "location", "last_seen_at")}
+                        sessions = sorted(merged_s.values(), key=lambda x: x["last_seen_at"], reverse=True)[:100]
+                        self._send_json(
+                            200,
+                            {
+                                "ok": True,
+                                "sessions": sessions,
+                                "relay_connected": bool(relay_data is not None),
+                                "privacy_note": "Restricted identifiable records (IP, coarse device label, coarse location, timestamp). Not anonymous and excluded from exports.",
+                            },
+                        )
+                        return
+                    merged_u: dict[str, dict[str, Any]] = {}
+                    for src_list in (
+                        service.guest_upload_logs.list_uploads(limit=100),
+                        (relay_data.get("uploads") or []) if relay_data else [],
+                    ):
+                        for u in src_list:
+                            if not isinstance(u, dict):
+                                continue
+                            tid_u = str(u.get("transfer_id") or "").strip()[:120]
+                            if not tid_u:
+                                continue
+                            fn_u = sanitize_upload_filename(str(u.get("filename") or "upload.bin"))
+                            raw_ext_u = str(u.get("extension") or "").strip().lower()
+                            ext_u = raw_ext_u[:20] if raw_ext_u.startswith(".") else extract_file_extension(fn_u)
+                            row_u = {
+                                "transfer_id": tid_u,
+                                "ip": str(u.get("ip") or "unknown")[:64],
+                                "device_name": str(u.get("device_name") or "Unknown Device")[:64],
+                                "location": str(u.get("location") or "Unknown")[:64],
+                                "filename": fn_u,
+                                "extension": ext_u,
+                                "size_bytes": max(0, int(u.get("size_bytes") or 0)),
+                                "chunk_count": max(0, int(u.get("chunk_count") or 0)),
+                                "uploaded_at": str(u.get("uploaded_at") or ""),
+                            }
+                            prev_u = merged_u.get(tid_u)
+                            if prev_u is None or row_u["uploaded_at"] > prev_u["uploaded_at"]:
+                                merged_u[tid_u] = {uk: row_u[uk] for uk in sorted(GUEST_UPLOAD_RECORD_KEYS)}
+                    uploads = sorted(merged_u.values(), key=lambda x: x["uploaded_at"], reverse=True)[:100]
                     self._send_json(
                         200,
                         {
                             "ok": True,
-                            "sessions": service.guest_activity.list_sessions(limit=100),
-                            "privacy_note": "Restricted identifiable records (IP, coarse device label, coarse location, timestamp). Not anonymous and excluded from exports.",
+                            "uploads": uploads,
+                            "relay_connected": bool(relay_data is not None),
+                            "privacy_note": "Restricted metadata-only upload log (filename, extension, size, chunk count, IP, coarse device, location, timestamp). Admin cannot view or download user files.",
                         },
                     )
                     return
@@ -6174,6 +6311,9 @@ def make_handler(service: TransferService):
 
             if parsed.path == "/api/admin/auth/logout":
                 token = extract_session_cookie(self.headers.get("Cookie"))
+                if token:
+                    with service._lock:
+                        service._relay_admin_tokens.pop(token, None)
                 service.admin_auth.logout(token)
                 clear_cookie = f"{ADMIN_SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
                 self._send_json(
@@ -6240,6 +6380,17 @@ def make_handler(service: TransferService):
                 if not ok or token is None:
                     self._send_json(code, {"ok": False, "authenticated": False, "error": msg})
                     return
+                relay_url = service.effective_relay_url()
+                if relay_url:
+                    relay_adm_tok = relay_admin_login(
+                        relay_url,
+                        username=uname.strip(),
+                        password=pw,
+                        access_token=service.effective_relay_token(),
+                    )
+                    if relay_adm_tok:
+                        with service._lock:
+                            service._relay_admin_tokens[token] = relay_adm_tok
                 cookie_val = f"{ADMIN_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/"
                 self._send_json(
                     200,
