@@ -51,7 +51,7 @@ from tams.admin_auth import (
     hash_admin_password,
     load_admin_env_file,
 )
-from tams.desktop import start_windows_tray_helper
+from tams.desktop import default_user_downloads_dir, start_windows_tray_helper
 from tams.desktop_window import detect_webview2_runtime, launch_desktop_window
 from tams.runtime_paths import asset_path, bundle_root, is_frozen
 from tams.security import redact_secrets
@@ -432,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
             instance_id=instance_id,
             window_mode=window_mode,
             webview2_info=wv2_info,
+            default_downloads_dir=default_user_downloads_dir(),
         )
     except Exception as exc:
         logger.error(f"Failed to initialize transfer service: {type(exc).__name__}: {exc}")
@@ -472,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.tray:
             cfg = service.settings_store.load()
-            dl_dir = Path(cfg["output_dir"]) if cfg.get("output_dir") else service.work_dir
+            dl_dir = Path(cfg["output_dir"]) if cfg.get("output_dir") else (service.default_downloads_dir or service.work_dir)
             tray_proc = start_windows_tray_helper(
                 base_url,
                 downloads_dir=dl_dir,

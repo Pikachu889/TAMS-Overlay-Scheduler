@@ -12,6 +12,7 @@ Zero external dependencies and zero secrets stored or logged.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
@@ -171,15 +172,54 @@ def desktop_capabilities(
     }
 
 
+def default_user_downloads_dir() -> Path:
+    """Return the user's Downloads folder (honoring TAMS_DEFAULT_DOWNLOADS_DIR for tests)."""
+    override = os.environ.get("TAMS_DEFAULT_DOWNLOADS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+
+    if sys.platform == "win32":
+        try:
+            class _GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", ctypes.c_uint32),
+                    ("Data2", ctypes.c_uint16),
+                    ("Data3", ctypes.c_uint16),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            folder_id = _GUID(
+                0x374DE290,
+                0x123F,
+                0x4565,
+                (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B),
+            )
+            path_ptr = ctypes.c_wchar_p()
+            shell32 = ctypes.windll.shell32
+            ole32 = ctypes.windll.ole32
+            hr = shell32.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(path_ptr))
+            try:
+                if hr == 0 and path_ptr.value:
+                    return Path(path_ptr.value)
+            finally:
+                if path_ptr:
+                    ole32.CoTaskMemFree(path_ptr)
+        except Exception:
+            pass
+
+    return Path.home() / "Downloads"
+
+
 def list_folder_shortcuts(
     *,
     work_dir: Path,
     data_dir: Path,
     settings: dict[str, Any],
+    default_downloads_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return secret-free managed folder shortcut metadata."""
     out_raw = str(settings.get("output_dir") or "").strip()
-    downloads_path = Path(out_raw) if out_raw else work_dir
+    downloads_path = Path(out_raw) if out_raw else (default_downloads_dir or work_dir)
     shortcuts: list[dict[str, Any]] = [
         {
             "id": "downloads",
@@ -223,6 +263,7 @@ def resolve_managed_folder(
     data_dir: Path,
     settings: dict[str, Any],
     recent_path: str = "",
+    default_downloads_dir: Path | None = None,
 ) -> Path:
     """Resolve and strictly validate a managed folder shortcut target."""
     key = str(target or "").strip().lower()
@@ -235,8 +276,9 @@ def resolve_managed_folder(
             if not p.is_dir():
                 raise FileNotFoundError("Configured downloads folder does not exist on disk.")
             return p
-        work_dir.mkdir(parents=True, exist_ok=True)
-        return work_dir.resolve()
+        fallback_dl = default_downloads_dir or work_dir
+        fallback_dl.mkdir(parents=True, exist_ok=True)
+        return fallback_dl.resolve()
     if key == "workspace":
         work_dir.mkdir(parents=True, exist_ok=True)
         return work_dir.resolve()

@@ -532,7 +532,7 @@
 
               <label for="setOutputDir">Preferred Download Folder (remembered across restarts)</label>
               <div class="folder-input-row">
-                <input id="setOutputDir" type="text" list="recentOutputDirs" placeholder="Blank = browser download / default tams_ui_runs/" oninput="this.removeAttribute('aria-invalid')" />
+                <input id="setOutputDir" type="text" list="recentOutputDirs" placeholder="Blank = your Downloads folder" oninput="this.removeAttribute('aria-invalid')" />
                 <button class="ghost btn-sm" type="button" style="white-space:nowrap" onclick="document.getElementById('setOutputDir').value=''">Clear folder</button>
               </div>
               <datalist id="recentOutputDirs"></datalist>
@@ -3519,6 +3519,7 @@
       const dl = document.getElementById('destList');
       if (dl) dl.addEventListener('change', (e) => {
         if (e.target && e.target.classList && e.target.classList.contains('destChk')) {
+          window._userModifiedDests = true;
           scheduleTransferPlanRefresh(40);
         }
       });
@@ -3611,7 +3612,21 @@
       const previous = el.querySelector('.destChk')
         ? new Set([...el.querySelectorAll('.destChk:checked')].map(box => box.value))
         : null;
-      el.innerHTML = dests.map(d => {
+      const hasLiveDests = dests.some(d => d.configured && d.provider !== 'mock');
+      const isDefaultSelected = (d) => typeof d.default_selected === 'boolean'
+        ? d.default_selected
+        : (hasLiveDests ? d.provider !== 'mock' : d.provider === 'mock');
+      const sortRank = (d) => (d.configured && d.provider !== 'mock') ? 0 : (d.configured ? 1 : 2);
+      const displayDests = dests
+        .map((d, idx) => ({ d, idx }))
+        .sort((a, b) => sortRank(a.d) - sortRank(b.d) || a.idx - b.idx)
+        .map(x => x.d);
+      el.innerHTML = displayDests.map(d => {
+        const shouldCheck = d.configured && (
+          window._userModifiedDests && previous
+            ? previous.has(d.id)
+            : isDefaultSelected(d)
+        );
         const unavailNote = !d.configured && d.unavailable_reason
           ? `<span class="dest-unavailable-note">${_escHtml(d.unavailable_reason)}</span>`
           : '';
@@ -3619,7 +3634,7 @@
         return `
         <label class="dest-item${d.configured ? '' : ' is-unavailable'}">
           <div style="display:flex;align-items:flex-start;gap:var(--space-2);min-width:0">
-            <input type="checkbox" class="destChk" value="${_escHtml(d.id)}" ${d.configured && (previous ? previous.has(d.id) : d.provider === 'mock') ? 'checked' : ''} ${d.configured ? '' : 'disabled'} style="margin-top:3px;flex-shrink:0" />
+            <input type="checkbox" class="destChk" value="${_escHtml(d.id)}" ${shouldCheck ? 'checked' : ''} ${d.configured ? '' : 'disabled'} style="margin-top:3px;flex-shrink:0" />
             <div class="dest-main">
               <strong>${_escHtml(d.id)}</strong>
               ${summary}
@@ -6271,7 +6286,9 @@
         }
         let outcome;
         if (result.saved_to_custom_dir && result.output_path) {
-          outcome = 'Verified and saved to the selected folder';
+          outcome = result.saved_to_default_downloads
+            ? 'Verified and saved to your Downloads folder'
+            : 'Verified and saved to the selected folder';
         } else if (!result.saved_to_custom_dir && result.download_url) {
           const link = document.createElement('a');
           link.href = result.download_url;

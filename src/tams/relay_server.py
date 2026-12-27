@@ -351,6 +351,11 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(400, {"ok": False, "error": "Invalid Content-Length."}, extra_headers={"Connection": "close"})
                 return None
             if length > max_bytes:
+                if length <= 65536:
+                    try:
+                        self.rfile.read(length)
+                    except OSError:
+                        pass
                 self.close_connection = True
                 self._send_json(
                     413,

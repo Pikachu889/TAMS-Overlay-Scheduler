@@ -81,6 +81,7 @@ from tams.chunk_map import build_chunk_map, build_missing_manifest_chunk_map
 from tams.dashboard import export_records_csv, filter_records, load_saved_evaluation_data
 from tams.demo_workspace import export_markdown_report, setup_demo_workspace
 from tams.desktop import (
+    default_user_downloads_dir,
     desktop_capabilities,
     list_folder_shortcuts,
     open_folder_in_file_manager,
@@ -1217,7 +1218,7 @@ def _availability_summary(record: dict[str, Any]) -> tuple[str, str]:
         return ("err", "Needs attention")
     if av == "available":
         return ("ok", "Available remotely")
-    if st == "uploaded":
+    if st == "uploaded" or (st == "verified" and record.get("can_retrieve_remote")):
         return ("ok", "Stored remotely")
     return ("", "Status unknown")
 
@@ -1402,6 +1403,12 @@ def inspect_available_destinations(
             })
             seen_ids.add(did)
 
+    has_live = any(bool(it.get("configured")) and it.get("provider") != "mock" for it in items)
+    for it in items:
+        it["default_selected"] = bool(
+            it.get("configured") and (it.get("provider") != "mock" if has_live else it.get("provider") == "mock")
+        )
+
     return items
 
 
@@ -1505,11 +1512,15 @@ class TransferService:
         instance_id: str | None = None,
         window_mode: str = "browser",
         webview2_info: dict[str, Any] | None = None,
+        default_downloads_dir: Path | None = None,
     ) -> None:
         self.config_path = config_path or (ROOT_DIR / "config.json")
         self.instance_id = str(instance_id or uuid.uuid4().hex)
         self.window_mode = str(window_mode or "browser")
         self.webview2_info = dict(webview2_info) if webview2_info else None
+        self.default_downloads_dir = (
+            Path(default_downloads_dir).expanduser() if default_downloads_dir is not None else None
+        )
         self.history = HistoryStore(db_path)
         self.batch_queue = BatchQueueStore(db_path)
         self.activity = ActivityStore(db_path)
@@ -1668,6 +1679,7 @@ class TransferService:
                 work_dir=self.work_dir,
                 data_dir=data_dir,
                 settings=cfg,
+                default_downloads_dir=self.default_downloads_dir,
             ),
         }
 
@@ -1688,6 +1700,7 @@ class TransferService:
                 data_dir=data_dir,
                 settings=cfg,
                 recent_path=recent_path,
+                default_downloads_dir=self.default_downloads_dir,
             )
         except PermissionError as exc:
             return {"ok": False, "status_code": 403, "error": redact_secrets(str(exc))}
@@ -2638,9 +2651,10 @@ class TransferService:
             r["has_local_output"] = bool(out_p and Path(out_p).is_file())
             r["can_retrieve"] = bool(r.get("state") == "verified" and r["has_local_output"])
             r["can_retrieve_remote"] = bool(
-                r.get("state") in ("uploaded", "downloaded", "failed")
+                r.get("state") in ("uploaded", "downloaded", "verified", "failed")
                 and mf_p
                 and Path(mf_p).is_file()
+                and not r["has_local_output"]
             )
             expected = int(r.get("chunk_count") or 0)
             present = 0
@@ -2680,9 +2694,10 @@ class TransferService:
         rec["has_local_output"] = bool(out_p and Path(out_p).is_file())
         rec["can_retrieve"] = bool(rec.get("state") == "verified" and rec["has_local_output"])
         rec["can_retrieve_remote"] = bool(
-            rec.get("state") in ("uploaded", "downloaded", "failed")
+            rec.get("state") in ("uploaded", "downloaded", "verified", "failed")
             and mf_path_raw
             and Path(mf_path_raw).is_file()
+            and not rec["has_local_output"]
         )
         rec["is_favorite"] = bool(rec.get("is_favorite"))
         cid = rec.get("collection_id") or None
@@ -3963,6 +3978,7 @@ class TransferService:
         output_path: str | None = None,
         output_dir: str | None = None,
         overwrite: bool = False,
+        record_recent: bool = True,
     ) -> dict[str, Any]:
         """On-demand retrieval with SHA-256 resume, path validation, and overwrite confirmation."""
         rec = self.history.get_by_id(transfer_id)
@@ -4098,7 +4114,7 @@ class TransferService:
             )
             return {"ok": False, "state": "failed", "error": err}
 
-        if job.verified and output_dir and output_dir.strip():
+        if job.verified and record_recent and output_dir and output_dir.strip():
             try:
                 self.settings_store.record_recent_output_dir(output_dir.strip())
             except ValueError:
@@ -4161,10 +4177,21 @@ class TransferService:
             if rec is None:
                 return {"ok": False, "status_code": 404, "error": "Transfer not found."}
 
+            saved_to_default_downloads = False
+            is_explicit_custom_dir = False
             if output_dir is None:
-                raw_dir = str(self.settings_store.load().get("output_dir", "") or "").strip()
+                cfg_dir = str(self.settings_store.load().get("output_dir", "") or "").strip()
+                if cfg_dir:
+                    raw_dir = cfg_dir
+                    is_explicit_custom_dir = True
+                elif self.default_downloads_dir is not None:
+                    raw_dir = str(self.default_downloads_dir)
+                    saved_to_default_downloads = True
+                else:
+                    raw_dir = ""
             else:
                 raw_dir = output_dir.strip()
+                is_explicit_custom_dir = bool(raw_dir)
             if raw_dir and ("\x00" in raw_dir or ".." in Path(raw_dir).parts):
                 return {"ok": False, "status_code": 400, "error": "Path traversal ('..') rejected in output_dir."}
 
@@ -4190,6 +4217,7 @@ class TransferService:
                         "verified": True,
                         "reused_local": True,
                         "saved_to_custom_dir": False,
+                        "saved_to_default_downloads": False,
                         "output_path": str(existing_path),
                         "download_url": dl_url,
                         "bytes_downloaded": 0,
@@ -4208,6 +4236,7 @@ class TransferService:
                         "verified": True,
                         "reused_local": True,
                         "saved_to_custom_dir": True,
+                        "saved_to_default_downloads": saved_to_default_downloads,
                         "output_path": str(dest_file),
                         "download_url": dl_url,
                         "bytes_downloaded": 0,
@@ -4255,10 +4284,11 @@ class TransferService:
                 updated["output_path"] = str(dest_file)
                 updated["updated_at"] = utc_now_iso()
                 self.history.upsert(updated)
-                try:
-                    self.settings_store.record_recent_output_dir(raw_dir)
-                except ValueError:
-                    pass
+                if is_explicit_custom_dir:
+                    try:
+                        self.settings_store.record_recent_output_dir(raw_dir)
+                    except ValueError:
+                        pass
                 return {
                     "ok": True,
                     "transfer_id": transfer_id,
@@ -4267,6 +4297,7 @@ class TransferService:
                     "verified": True,
                     "reused_local": True,
                     "saved_to_custom_dir": True,
+                    "saved_to_default_downloads": saved_to_default_downloads,
                     "output_path": str(dest_file),
                     "download_url": dl_url,
                     "bytes_downloaded": 0,
@@ -4282,10 +4313,12 @@ class TransferService:
                 transfer_id,
                 output_dir=raw_dir or None,
                 overwrite=bool(overwrite or stale_internal),
+                record_recent=is_explicit_custom_dir,
             )
             if res.get("ok"):
                 res["reused_local"] = False
                 res["saved_to_custom_dir"] = saved_to_custom_dir
+                res["saved_to_default_downloads"] = saved_to_default_downloads
                 res["filename"] = rec["filename"]
                 res["download_url"] = dl_url
             return res
@@ -4309,9 +4342,11 @@ class TransferService:
         if not target.is_file():
             return {"ok": False, "status_code": 404, "error": "Saved file no longer exists on disk."}
 
-        # Allow revealing only files inside work_dir or configured/recent output dirs.
+        # Allow revealing only files inside work_dir, default_downloads_dir, or configured/recent output dirs.
         cfg = self.settings_store.load()
         allowed_roots = [self.work_dir.resolve()]
+        if self.default_downloads_dir is not None:
+            allowed_roots.append(self.default_downloads_dir.resolve())
         for d in [cfg.get("output_dir", ""), *cfg.get("recent_output_dirs", [])]:
             if d:
                 allowed_roots.append(Path(d).resolve())
@@ -4320,8 +4355,11 @@ class TransferService:
 
         try:
             if sys.platform == "win32":
-                subprocess.Popen(["explorer", f"/select,{target}"], shell=False)
-                return {"ok": True, "revealed": str(target)}
+                win_path = os.path.normpath(str(target))
+                if '"' in win_path:
+                    return {"ok": False, "status_code": 400, "error": "Invalid output path."}
+                subprocess.Popen(f'explorer.exe /select,"{win_path}"', shell=False)
+                return {"ok": True, "revealed": win_path}
             if sys.platform == "darwin":
                 subprocess.Popen(["open", "-R", str(target)], shell=False)
                 return {"ok": True, "revealed": str(target)}
@@ -5257,9 +5295,11 @@ def _path_under(candidate: Path, root: Path) -> bool:
 
 
 def _preview_extra_roots(service: TransferService) -> list[Path]:
-    """Return configured and recent managed output folders allowed for safe previews."""
+    """Return default Downloads, configured, and recent managed output folders allowed for safe previews."""
     cfg = service.settings_store.load()
     roots: list[Path] = []
+    if service.default_downloads_dir is not None:
+        roots.append(service.default_downloads_dir)
     for raw in [cfg.get("output_dir", ""), *cfg.get("recent_output_dirs", [])]:
         if raw:
             roots.append(Path(raw))
@@ -6846,7 +6886,7 @@ def run_server(
     bind_host = host if host is not None else (os.environ.get(ENV_HOST, "").strip() or "127.0.0.1")
     if geoip_lookup_enabled() and resolve_loopback_ip_enabled():
         warm_self_geoip_async()
-    svc = service if service is not None else TransferService()
+    svc = service if service is not None else TransferService(default_downloads_dir=default_user_downloads_dir())
     server = ThreadingHTTPServer((bind_host, port), make_handler(svc))
     actual_port = int(server.server_address[1])
     svc.start_availability_monitor()
@@ -6869,4 +6909,9 @@ def run_server(
 
 
 if __name__ == "__main__":
-    run_server(service=TransferService(enable_native_notifications=True))
+    run_server(
+        service=TransferService(
+            enable_native_notifications=True,
+            default_downloads_dir=default_user_downloads_dir(),
+        )
+    )
