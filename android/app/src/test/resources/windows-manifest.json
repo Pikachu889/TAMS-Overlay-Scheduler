@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0",
+  "transfer_id": "desktop-fixture",
+  "original_filename": "café.bin",
+  "size_bytes": 3,
+  "mime_hint": "application/octet-stream",
+  "chunk_size_bytes": 4,
+  "chunk_count": 1,
+  "whole_file_sha256": "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78",
+  "state": "uploaded",
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-01-01T00:00:00Z",
+  "chunks": [
+    {
+      "chunk_id": 0,
+      "offset": 0,
+      "size_bytes": 3,
+      "sha256": "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78",
+      "state": "uploaded",
+      "attempts": 2,
+      "remote_refs": [
+        {
+          "provider": "discord",
+          "destination_alias": "tams-test-1",
+          "remote_id": "fixture-message",
+          "size_bytes": 3,
+          "checksum_sha256": "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78",
+          "container_id": "fixture-channel",
+          "metadata": {
+            "operation_id": "op-707f98c4862761e3de6c52efd9a2b018"
+          }
+        },
+        {
+          "provider": "r2",
+          "destination_alias": "tams-r2-1",
+          "remote_id": "transfers/desktop-fixture/chunk_00000000.bin",
+          "size_bytes": 3,
+          "checksum_sha256": "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78"
+        }
+      ],
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  ]
+}
