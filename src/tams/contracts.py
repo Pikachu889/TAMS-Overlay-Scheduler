@@ -44,6 +44,8 @@ class ProviderErrorCode(StrEnum):
     UNSUPPORTED = "unsupported"
     BAD_RESPONSE = "bad_response"
     CHECKSUM_MISMATCH = "checksum_mismatch"
+    CONFLICT = "conflict"
+    UNCERTAIN_WRITE = "uncertain_write"
     SERVER_ERROR = "server_error"
     UNKNOWN = "unknown"
 
@@ -206,6 +208,13 @@ class ProviderResult(Generic[T]):
     status_code: int | None = None
     rate_limit: RateLimitInfo | None = None
     error: ProviderError | None = None
+    operation_id: str | None = None
+    replayed: bool = False
+    uncertain: bool = False
+    relay_duration_ms: float | None = None
+    upstream_duration_ms: float | None = None
+    trace_id: str | None = None
+    attempt_id: str | None = None
 
     @property
     def is_rate_limited(self) -> bool:

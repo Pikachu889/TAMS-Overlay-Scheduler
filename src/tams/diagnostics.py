@@ -192,6 +192,11 @@ def build_diagnostic_report(service: Any) -> dict[str, Any]:
         },
         "providers": providers_clean,
         "recent_activity": recent_activity,
+        "trace_summary": (
+            service.trace_store.summary()
+            if getattr(service, "trace_store", None) is not None
+            else {"buffered_entries": 0, "max_entries": 0}
+        ),
         "privacy_guarantee": {
             "credentials_included": False,
             "excluded": list(DIAGNOSTIC_EXCLUDED_ITEMS),

@@ -51,6 +51,7 @@ class BatchQueueStore:
                     destinations_json TEXT NOT NULL,
                     policy TEXT NOT NULL,
                     replication_factor INTEGER NOT NULL DEFAULT 1,
+                    replication_policy TEXT NOT NULL DEFAULT 'default',
                     state TEXT NOT NULL,
                     transfer_id TEXT,
                     bytes_uploaded INTEGER NOT NULL DEFAULT 0,
@@ -75,6 +76,8 @@ class BatchQueueStore:
                 conn.execute("ALTER TABLE batch_jobs ADD COLUMN per_destination_json TEXT NOT NULL DEFAULT '{}'")
             if "batch_id" not in cols:
                 conn.execute("ALTER TABLE batch_jobs ADD COLUMN batch_id TEXT")
+            if "replication_policy" not in cols:
+                conn.execute("ALTER TABLE batch_jobs ADD COLUMN replication_policy TEXT NOT NULL DEFAULT 'default'")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS batch_submissions (
                     submission_id TEXT PRIMARY KEY,
@@ -110,6 +113,7 @@ class BatchQueueStore:
         chunk_size_bytes: int = 256 * 1024,
         policy: str = "tams",
         replication_factor: int = 1,
+        replication_policy: str = "default",
     ) -> dict[str, Any]:
         return self.enqueue_many(
             source_paths=[source_path],
@@ -117,6 +121,7 @@ class BatchQueueStore:
             chunk_size_bytes=chunk_size_bytes,
             policy=policy,
             replication_factor=replication_factor,
+            replication_policy=replication_policy,
         )[0]
 
     def enqueue_many(
@@ -127,15 +132,17 @@ class BatchQueueStore:
         chunk_size_bytes: int,
         policy: str,
         replication_factor: int,
+        replication_policy: str = "default",
         submission_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Commit one upload selection atomically and replay an acknowledged submission."""
         now = utc_now_iso()
         pol = "rr" if policy == "rr" else "tams"
+        rep_policy = "provider_diverse" if str(replication_policy or "").strip().lower() == "provider_diverse" else "default"
         eff_chunk = max(1024, int(chunk_size_bytes))
-        replicas = max(1, int(replication_factor))
+        replicas = max(2 if rep_policy == "provider_diverse" else 1, int(replication_factor))
         sources = [Path(path).expanduser() for path in source_paths]
-        request = json.dumps([[str(src) for src in sources], destinations, eff_chunk, pol, replicas])
+        request = json.dumps([[str(src) for src in sources], destinations, eff_chunk, pol, replicas, rep_policy])
         digest = hashlib.sha256(request.encode("utf-8")).hexdigest()
         destinations_json = json.dumps(destinations)
 
@@ -161,7 +168,7 @@ class BatchQueueStore:
                     size = None
                 records.append((
                     f"job-{uuid.uuid4().hex[:10]}", batch_id, str(src), src.name, size or 0, eff_chunk,
-                    destinations_json, pol, replicas, "queued" if size is not None else "failed",
+                    destinations_json, pol, replicas, rep_policy, "queued" if size is not None else "failed",
                     _compute_total_chunks(size or 0, eff_chunk),
                     None if size is not None else f"Source file not found: {src.name}", now, now,
                 ))
@@ -169,11 +176,11 @@ class BatchQueueStore:
                 """
                 INSERT INTO batch_jobs (
                     job_id, batch_id, source_path, filename, size_bytes, chunk_size_bytes,
-                    destinations_json, policy, replication_factor, state,
+                    destinations_json, policy, replication_factor, replication_policy, state,
                     transfer_id, bytes_uploaded, bytes_downloaded, bytes_verified,
                     completed_chunks, total_chunks, per_destination_json,
                     error, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, 0, 0, ?, '{}', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, 0, 0, ?, '{}', ?, ?, ?)
                 """,
                 records,
             )
@@ -197,6 +204,7 @@ class BatchQueueStore:
         d["destinations"] = json.loads(d.pop("destinations_json"))
         raw_pd = d.pop("per_destination_json", "{}")
         d["per_destination_chunks"] = json.loads(raw_pd) if raw_pd else {}
+        d["replication_policy"] = str(d.get("replication_policy") or "default")
         return d
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:

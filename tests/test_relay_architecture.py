@@ -296,6 +296,97 @@ class TestRelayArchitecture(unittest.TestCase):
             self.assertIn(route, worker_js)
         self.assertEqual(redact_secrets(worker_js), worker_js)
 
+    def test_download_retries_transient_read_timeout(self) -> None:
+        from tams.manifest import ChunkRecord, ChunkState, TransferManifest, TransferState
+        from tams.local_store import save_manifest_atomic
+        from tams.multipath_scheduler import RouteDescriptor, schedule_download_multipath
+
+        payload = b"TELEGRAM-RETRY-PAYLOAD-" * 100
+        sha = hashlib.sha256(payload).hexdigest()
+
+        class _FlakyTimeoutAdapter:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def download(self, remote_ref: RemoteObjectRef) -> ProviderResult[bytes]:
+                self.calls += 1
+                now = time.time()
+                if self.calls == 1:
+                    return ProviderResult(
+                        ProviderOperation.DOWNLOAD,
+                        DestinationRef(remote_ref.provider, remote_ref.destination_alias),
+                        False,
+                        now,
+                        now,
+                        5.0,
+                        error=ProviderError(
+                            ProviderErrorCode.TIMEOUT,
+                            "Relay download failed (ReadTimeout): ",
+                            retryable=True,
+                        ),
+                    )
+                return ProviderResult(
+                    ProviderOperation.DOWNLOAD,
+                    DestinationRef(remote_ref.provider, remote_ref.destination_alias),
+                    True,
+                    now,
+                    now,
+                    5.0,
+                    value=payload,
+                    bytes_transferred=len(payload),
+                    status_code=200,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mf_path = base / "manifest.json"
+            out_dir = base / "chunks"
+            ref = RemoteObjectRef(
+                provider="telegram",
+                destination_alias="tams-test-2",
+                remote_id="tg-file-14",
+                size_bytes=len(payload),
+                checksum_sha256=sha,
+            )
+            mf = TransferManifest(
+                transfer_id="tx-retry-timeout",
+                original_filename="big.bin",
+                size_bytes=len(payload),
+                chunk_size_bytes=len(payload),
+                chunk_count=1,
+                whole_file_sha256=sha,
+                state=TransferState.UPLOADED,
+                chunks=[
+                    ChunkRecord(
+                        chunk_id=0,
+                        offset=0,
+                        size_bytes=len(payload),
+                        sha256=sha,
+                        state=ChunkState.UPLOADED,
+                        remote_refs=[ref],
+                    )
+                ],
+            )
+            save_manifest_atomic(mf, mf_path)
+            adapter = _FlakyTimeoutAdapter()
+            routes = [RouteDescriptor(DestinationRef("telegram", "tams-test-2"), adapter)]
+
+            mf_after, summary = asyncio.run(
+                schedule_download_multipath(
+                    routes,
+                    mf_path,
+                    out_dir,
+                    num_workers=1,
+                    default_retry_delay=0.01,
+                    max_attempts_per_ref=3,
+                )
+            )
+            self.assertEqual(adapter.calls, 2)
+            self.assertEqual(summary.completed_chunks, 1)
+            self.assertEqual(mf_after.chunks[0].state, ChunkState.DOWNLOADED)
+            saved = (out_dir / "chunk_00000000.bin").read_bytes()
+            self.assertEqual(hashlib.sha256(saved).hexdigest(), sha)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import hmac
+import inspect
 import json
 import os
 import threading
@@ -33,11 +35,24 @@ from tams.adapters.r2_s3_adapter import CloudflareR2Adapter
 from tams.adapters.telegram_adapter import TelegramBotAdapter
 from tams.contracts import (
     DestinationRef,
+    ProviderErrorCode,
     ProviderResult,
     RateLimitInfo,
     RemoteObjectRef,
 )
+from tams.idempotency import (
+    HEADER_CONTENT_SHA256,
+    HEADER_OPERATION_ID,
+    RelayReceiptStore,
+)
 from tams.security import redact_secrets
+from tams.tracing import (
+    HEADER_ATTEMPT_ID,
+    HEADER_RELAY_DURATION_MS,
+    HEADER_REPLAY,
+    HEADER_TRACE_ID,
+    HEADER_UPSTREAM_DURATION_MS,
+)
 
 DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024
 DEFAULT_RATE_LIMIT_RPM = 120
@@ -143,6 +158,7 @@ class RelayRuntime:
         rate_limit_rpm: int = DEFAULT_RATE_LIMIT_RPM,
         max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES,
         trust_proxy_headers: bool = False,
+        receipt_db_path: Path | None = None,
     ) -> None:
         self.config = dict(config or {})
         self.adapter_overrides = dict(adapter_overrides or {})
@@ -150,6 +166,7 @@ class RelayRuntime:
         self.limiter = _SlidingWindowLimiter(rate_limit_rpm)
         self.max_chunk_bytes = int(max_chunk_bytes)
         self.trust_proxy_headers = bool(trust_proxy_headers)
+        self.receipts = RelayReceiptStore(receipt_db_path)
 
         self._discord_urls: dict[str, str] = {}
         self._tg_token: str = ""
@@ -347,21 +364,53 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                 return None
             return self.rfile.read(length) if length > 0 else b""
 
-        def _send_provider_error(self, res: ProviderResult[Any]) -> None:
+        def _timing_headers(
+            self,
+            *,
+            trace_id: str = "",
+            attempt_id: str = "",
+            relay_ms: float | None = None,
+            upstream_ms: float | None = None,
+            replayed: bool = False,
+        ) -> dict[str, str]:
+            hdrs: dict[str, str] = {}
+            if trace_id:
+                hdrs[HEADER_TRACE_ID] = trace_id[:120]
+            if attempt_id:
+                hdrs[HEADER_ATTEMPT_ID] = attempt_id[:120]
+            if relay_ms is not None:
+                hdrs[HEADER_RELAY_DURATION_MS] = f"{max(0.0, relay_ms):.3f}"
+            if upstream_ms is not None:
+                hdrs[HEADER_UPSTREAM_DURATION_MS] = f"{max(0.0, upstream_ms):.3f}"
+            if replayed:
+                hdrs[HEADER_REPLAY] = "1"
+            return hdrs
+
+        def _send_provider_error(
+            self,
+            res: ProviderResult[Any],
+            *,
+            timing_headers: dict[str, str] | None = None,
+            timing_dict: dict[str, Any] | None = None,
+        ) -> None:
             err = res.error
             status = res.status_code or (err.status_code if err else None) or 502
             if res.is_rate_limited:
                 status = 429
-            self._send_json(
-                status,
-                {
-                    "ok": False,
-                    "code": err.code.value if err else "unknown",
-                    "error": redact_secrets(err.message if err else "Provider operation failed."),
-                    "rate_limit": _rate_limit_dict(res.rate_limit or (err.rate_limit if err else None)),
-                },
-                extra_headers=self._rl_headers(res.rate_limit or (err.rate_limit if err else None)),
-            )
+            extra = self._rl_headers(res.rate_limit or (err.rate_limit if err else None))
+            if timing_headers:
+                extra.update(timing_headers)
+            payload: dict[str, Any] = {
+                "ok": False,
+                "code": err.code.value if err else "unknown",
+                "error": redact_secrets(err.message if err else "Provider operation failed."),
+                "rate_limit": _rate_limit_dict(res.rate_limit or (err.rate_limit if err else None)),
+            }
+            if res.uncertain or (err is not None and err.code == ProviderErrorCode.UNCERTAIN_WRITE):
+                payload["uncertain"] = True
+            if timing_dict is not None:
+                payload["timing"] = timing_dict
+            self._send_json(status, payload, extra_headers=extra)
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -398,6 +447,10 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
             if not self._guard(count_limit=True):
                 return
 
+            t_relay_start = time.perf_counter()
+            trace_id = (self.headers.get(HEADER_TRACE_ID, "") or "").strip()[:120]
+            attempt_id = (self.headers.get(HEADER_ATTEMPT_ID, "") or "").strip()[:120]
+
             if parsed.path == "/v1/chunks/upload":
                 provider = self.headers.get("X-TAMS-Provider", "").strip().lower()
                 alias = self.headers.get("X-TAMS-Alias", "").strip()
@@ -411,35 +464,221 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                     return
                 filename = self.headers.get("X-TAMS-Filename", "") or f"chunk_{chunk_id:08d}.bin"
                 transfer_id = self.headers.get("X-TAMS-Transfer-Id", "") or None
+                op_id = (self.headers.get(HEADER_OPERATION_ID, "") or "").strip()[:120] or None
+                expected_sha = (self.headers.get(HEADER_CONTENT_SHA256, "") or "").strip().lower() or None
                 data = self._read_body(runtime.max_bytes_for(provider))
                 if data is None:
                     return
-                dest = DestinationRef(provider, alias)
-                try:
-                    res = asyncio.run(
-                        runtime._with_adapter(
-                            provider,
-                            alias,
-                            lambda a: a.upload(dest, chunk_id, data, filename=filename, transfer_id=transfer_id),
-                        )
+                actual_sha = hashlib.sha256(data).hexdigest()
+                if expected_sha and expected_sha != actual_sha:
+                    relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                    self._send_json(
+                        400,
+                        {"ok": False, "code": "checksum_mismatch", "error": "Uploaded bytes did not match X-TAMS-Content-Sha256."},
+                        extra_headers=self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms),
                     )
+                    return
+
+                dest = DestinationRef(provider, alias)
+
+                def _call_upload(adapter: Any) -> Any:
+                    kw: dict[str, Any] = {"filename": filename, "transfer_id": transfer_id}
+                    try:
+                        sig = inspect.signature(adapter.upload)
+                        params = sig.parameters
+                        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                        if op_id and (accepts_kw or "operation_id" in params):
+                            kw["operation_id"] = op_id
+                        if trace_id and (accepts_kw or "trace_id" in params):
+                            kw["trace_id"] = trace_id
+                        if attempt_id and (accepts_kw or "attempt_id" in params):
+                            kw["attempt_id"] = attempt_id
+                    except (TypeError, ValueError):
+                        pass
+                    return adapter.upload(dest, chunk_id, data, **kw)
+
+                def _try_reconcile_r2() -> ProviderResult[Any] | None:
+                    if provider != "r2":
+                        return None
+                    try:
+                        return asyncio.run(
+                            runtime._with_adapter(
+                                provider,
+                                alias,
+                                lambda a: (
+                                    a.reconcile_upload(
+                                        dest,
+                                        chunk_id,
+                                        size_bytes=len(data),
+                                        sha256=actual_sha,
+                                        transfer_id=transfer_id,
+                                        operation_id=op_id,
+                                        filename=filename,
+                                    )
+                                    if hasattr(a, "reconcile_upload")
+                                    else a.lookup(dest, f"transfers/{transfer_id}/{filename}" if transfer_id else filename)
+                                ),
+                            )
+                        )
+                    except Exception:
+                        return None
+
+                if op_id:
+                    action, rec_payload = runtime.receipts.begin(
+                        op_id,
+                        provider=provider,
+                        alias=alias,
+                        chunk_id=chunk_id,
+                        size_bytes=len(data),
+                        sha256=actual_sha,
+                    )
+                    if action == "conflict":
+                        relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                        self._send_json(
+                            409,
+                            {
+                                "ok": False,
+                                "code": "conflict",
+                                "error": (rec_payload or {}).get("error", "Conflicting operation_id reuse."),
+                                "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": None},
+                            },
+                            extra_headers=self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms),
+                        )
+                        return
+                    if action == "replay" and rec_payload is not None:
+                        relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                        self._send_json(
+                            200,
+                            {
+                                "ok": True,
+                                "replayed": True,
+                                "operation_id": op_id,
+                                "remote_ref": rec_payload,
+                                "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": None},
+                            },
+                            extra_headers=self._timing_headers(
+                                trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, replayed=True
+                            ),
+                        )
+                        return
+                    if action == "uncertain":
+                        t_up = time.perf_counter()
+                        reconciled = _try_reconcile_r2()
+                        up_ms = (time.perf_counter() - t_up) * 1000.0 if reconciled is not None else None
+                        if reconciled is not None and reconciled.ok and reconciled.value is not None:
+                            ref_dict = reconciled.value.to_dict()
+                            runtime.receipts.commit(op_id, ref_dict)
+                            relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                            self._send_json(
+                                200,
+                                {
+                                    "ok": True,
+                                    "replayed": True,
+                                    "operation_id": op_id,
+                                    "remote_ref": ref_dict,
+                                    "timing": {
+                                        "relay_duration_ms": round(relay_ms, 3),
+                                        "upstream_duration_ms": round(up_ms, 3) if up_ms is not None else None,
+                                    },
+                                },
+                                extra_headers=self._timing_headers(
+                                    trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms, replayed=True
+                                ),
+                            )
+                            return
+                        relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                        self._send_json(
+                            502,
+                            {
+                                "ok": False,
+                                "code": "uncertain_write",
+                                "uncertain": True,
+                                "operation_id": op_id,
+                                "error": "Prior upload outcome is uncertain and could not be reconciled automatically.",
+                                "timing": {
+                                    "relay_duration_ms": round(relay_ms, 3),
+                                    "upstream_duration_ms": round(up_ms, 3) if up_ms is not None else None,
+                                },
+                            },
+                            extra_headers=self._timing_headers(
+                                trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms
+                            ),
+                        )
+                        return
+
+                t_up_start = time.perf_counter()
+                try:
+                    res = asyncio.run(runtime._with_adapter(provider, alias, _call_upload))
                 except LookupError as exc:
-                    self._send_json(404, {"ok": False, "code": "not_found", "error": redact_secrets(str(exc))})
+                    if op_id:
+                        runtime.receipts.abort(op_id)
+                    up_ms = (time.perf_counter() - t_up_start) * 1000.0
+                    relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                    self._send_json(
+                        404,
+                        {"ok": False, "code": "not_found", "error": redact_secrets(str(exc)), "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)}},
+                        extra_headers=self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms),
+                    )
                     return
                 except Exception as exc:
-                    self._send_json(502, {"ok": False, "code": "server_error", "error": redact_secrets(f"{type(exc).__name__}: {exc}")})
+                    up_ms = (time.perf_counter() - t_up_start) * 1000.0
+                    if op_id:
+                        runtime.receipts.mark_uncertain(op_id, type(exc).__name__)
+                    relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                    self._send_json(
+                        502,
+                        {
+                            "ok": False,
+                            "code": "uncertain_write" if op_id else "server_error",
+                            "uncertain": bool(op_id),
+                            "error": redact_secrets(f"{type(exc).__name__}: {exc}"),
+                            "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)},
+                        },
+                        extra_headers=self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms),
+                    )
                     return
+                up_ms = (time.perf_counter() - t_up_start) * 1000.0
                 if not res.ok or res.value is None:
-                    self._send_provider_error(res)
+                    if op_id:
+                        if res.uncertain or (res.error and res.error.code == ProviderErrorCode.UNCERTAIN_WRITE):
+                            runtime.receipts.mark_uncertain(op_id, res.error.code.value if res.error else "uncertain_write")
+                        else:
+                            runtime.receipts.abort(op_id)
+                    relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                    self._send_provider_error(
+                        res,
+                        timing_headers=self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms),
+                        timing_dict={"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)},
+                    )
                     return
+                ref_dict = res.value.to_dict()
+                if op_id:
+                    meta = dict(ref_dict.get("metadata") or {})
+                    meta.setdefault("operation_id", op_id)
+                    ref_dict["metadata"] = meta
+                    runtime.receipts.commit(op_id, ref_dict)
+                relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                hdrs = self._rl_headers(res.rate_limit)
+                hdrs.update(
+                    self._timing_headers(
+                        trace_id=trace_id,
+                        attempt_id=attempt_id,
+                        relay_ms=relay_ms,
+                        upstream_ms=up_ms,
+                        replayed=bool(res.replayed),
+                    )
+                )
                 self._send_json(
                     200,
                     {
                         "ok": True,
-                        "remote_ref": res.value.to_dict(),
+                        "replayed": bool(res.replayed),
+                        "operation_id": op_id,
+                        "remote_ref": ref_dict,
                         "rate_limit": _rate_limit_dict(res.rate_limit),
+                        "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)},
                     },
-                    extra_headers=self._rl_headers(res.rate_limit),
+                    extra_headers=hdrs,
                 )
                 return
 
@@ -463,18 +702,29 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                         self._send_json(404, {"ok": False, "code": "not_found", "error": "Destination or remote_id not found."})
                         return
                     dest = DestinationRef(provider, alias)
+                    t_up_start = time.perf_counter()
                     try:
                         res = asyncio.run(runtime._with_adapter(provider, alias, lambda a: a.lookup(dest, remote_id)))
                     except Exception as exc:
                         self._send_json(502, {"ok": False, "code": "server_error", "error": redact_secrets(str(exc))})
                         return
+                    up_ms = (time.perf_counter() - t_up_start) * 1000.0
+                    relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                    th = self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms)
                     if not res.ok or res.value is None:
-                        self._send_provider_error(res)
+                        self._send_provider_error(res, timing_headers=th, timing_dict={"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)})
                         return
+                    hdrs = self._rl_headers(res.rate_limit)
+                    hdrs.update(th)
                     self._send_json(
                         200,
-                        {"ok": True, "remote_ref": res.value.to_dict(), "rate_limit": _rate_limit_dict(res.rate_limit)},
-                        extra_headers=self._rl_headers(res.rate_limit),
+                        {
+                            "ok": True,
+                            "remote_ref": res.value.to_dict(),
+                            "rate_limit": _rate_limit_dict(res.rate_limit),
+                            "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)},
+                        },
+                        extra_headers=hdrs,
                     )
                     return
 
@@ -488,13 +738,17 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                     return
 
                 if parsed.path == "/v1/chunks/download":
+                    t_up_start = time.perf_counter()
                     try:
                         res = asyncio.run(runtime._with_adapter(ref.provider, ref.destination_alias, lambda a: a.download(ref)))
                     except Exception as exc:
                         self._send_json(502, {"ok": False, "code": "server_error", "error": redact_secrets(str(exc))})
                         return
+                    up_ms = (time.perf_counter() - t_up_start) * 1000.0
+                    relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                    th = self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms)
                     if not res.ok or res.value is None:
-                        self._send_provider_error(res)
+                        self._send_provider_error(res, timing_headers=th, timing_dict={"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)})
                         return
                     blob = bytes(res.value)
                     self.send_response(200)
@@ -503,19 +757,31 @@ def make_relay_handler(runtime: RelayRuntime) -> type[BaseHTTPRequestHandler]:
                     self.send_header("Cache-Control", "no-store")
                     for k, v in self._rl_headers(res.rate_limit).items():
                         self.send_header(k, v)
+                    for k, v in th.items():
+                        self.send_header(k, v)
                     self.end_headers()
                     self.wfile.write(blob)
                     return
 
+                t_up_start = time.perf_counter()
                 try:
                     res = asyncio.run(runtime._with_adapter(ref.provider, ref.destination_alias, lambda a: a.delete(ref)))
                 except Exception as exc:
                     self._send_json(502, {"ok": False, "code": "server_error", "error": redact_secrets(str(exc))})
                     return
+                up_ms = (time.perf_counter() - t_up_start) * 1000.0
+                relay_ms = (time.perf_counter() - t_relay_start) * 1000.0
+                th = self._timing_headers(trace_id=trace_id, attempt_id=attempt_id, relay_ms=relay_ms, upstream_ms=up_ms)
                 if not res.ok:
-                    self._send_provider_error(res)
+                    self._send_provider_error(res, timing_headers=th, timing_dict={"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)})
                     return
-                self._send_json(200, {"ok": True}, extra_headers=self._rl_headers(res.rate_limit))
+                hdrs = self._rl_headers(res.rate_limit)
+                hdrs.update(th)
+                self._send_json(
+                    200,
+                    {"ok": True, "timing": {"relay_duration_ms": round(relay_ms, 3), "upstream_duration_ms": round(up_ms, 3)}},
+                    extra_headers=hdrs,
+                )
                 return
 
             self._send_json(404, {"ok": False, "error": "Not found."})
@@ -530,6 +796,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default=os.environ.get("TAMS_CONFIG_PATH", ""), help="Optional server-side config.json path")
     parser.add_argument("--rate-limit-rpm", type=int, default=int(os.environ.get("RELAY_RATE_LIMIT_RPM", str(DEFAULT_RATE_LIMIT_RPM))))
     parser.add_argument("--max-chunk-bytes", type=int, default=int(os.environ.get("RELAY_MAX_CHUNK_BYTES", str(DEFAULT_MAX_CHUNK_BYTES))))
+    parser.add_argument("--receipt-db", default=os.environ.get("RELAY_RECEIPT_DB", ""), help="Optional SQLite path for durable idempotency receipts")
     parser.add_argument("--trust-proxy-headers", action="store_true")
     args = parser.parse_args(argv)
 
@@ -540,6 +807,7 @@ def main(argv: list[str] | None = None) -> int:
         rate_limit_rpm=args.rate_limit_rpm,
         max_chunk_bytes=args.max_chunk_bytes,
         trust_proxy_headers=args.trust_proxy_headers or os.environ.get("RELAY_TRUST_PROXY_HEADERS") == "1",
+        receipt_db_path=Path(args.receipt_db) if args.receipt_db else None,
     )
     server = ThreadingHTTPServer((args.host, args.port), make_relay_handler(runtime))
     dest_ids = [f"{d['provider']}:{d['alias']}" for d in runtime.public_destinations()]

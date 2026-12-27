@@ -29,11 +29,25 @@ from tams.contracts import (
     RateLimitScope,
     RemoteObjectRef,
 )
+from tams.idempotency import (
+    HEADER_CONTENT_SHA256,
+    HEADER_OPERATION_ID,
+    HEADER_REPLICA_INDEX,
+)
 from tams.runtime_paths import bundle_root
 from tams.security import redact_secrets
+from tams.tracing import (
+    HEADER_ATTEMPT_ID,
+    HEADER_RELAY_DURATION_MS,
+    HEADER_REPLAY,
+    HEADER_TRACE_ID,
+    HEADER_UPSTREAM_DURATION_MS,
+)
 
 RELAY_API_VERSION = "v1"
-DEFAULT_TIMEOUT_S = 60.0
+DEFAULT_TIMEOUT_S = 180.0
+DEFAULT_CONNECT_TIMEOUT_S = 15.0
+DEFAULT_POOL_TIMEOUT_S = 30.0
 HEADER_RELAY_TOKEN = "X-TAMS-Relay-Token"
 
 _PROVIDER_MAX_CHUNK_BYTES: dict[str, int] = {
@@ -176,6 +190,8 @@ def _status_to_error_code(status_code: int, raw_code: str | None = None) -> Prov
         return ProviderErrorCode.AUTH_ERROR
     if status_code == 404:
         return ProviderErrorCode.NOT_FOUND
+    if status_code == 409:
+        return ProviderErrorCode.CONFLICT
     if status_code == 413:
         return ProviderErrorCode.PAYLOAD_TOO_LARGE
     if status_code == 501:
@@ -265,8 +281,41 @@ def fetch_relay_destinations(
     return {"ok": True, "destinations": cleaned, "limits": limits, "error": None}
 
 
+def _parse_float_opt(raw: Any) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = float(raw)
+        return val if val >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_timing(payload: Any, headers: httpx.Headers | None = None) -> tuple[float | None, float | None, bool]:
+    relay_ms: float | None = None
+    upstream_ms: float | None = None
+    replayed = False
+    if isinstance(payload, dict):
+        timing = payload.get("timing")
+        if isinstance(timing, dict):
+            relay_ms = _parse_float_opt(timing.get("relay_duration_ms"))
+            upstream_ms = _parse_float_opt(timing.get("upstream_duration_ms"))
+        if payload.get("replayed") is True:
+            replayed = True
+    if headers is not None:
+        if relay_ms is None:
+            relay_ms = _parse_float_opt(headers.get(HEADER_RELAY_DURATION_MS))
+        if upstream_ms is None:
+            upstream_ms = _parse_float_opt(headers.get(HEADER_UPSTREAM_DURATION_MS))
+        if not replayed and str(headers.get(HEADER_REPLAY) or "").strip().lower() in ("1", "true", "yes"):
+            replayed = True
+    return relay_ms, upstream_ms, replayed
+
+
 class RelayProviderAdapter:
     """Async ``StorageProviderAdapter`` forwarding chunk operations via ``/v1/*``."""
+
+    supports_idempotent_retry = True
 
     def __init__(
         self,
@@ -282,13 +331,18 @@ class RelayProviderAdapter:
         if not self.relay_url:
             raise ValueError("RelayProviderAdapter requires a non-empty relay_url.")
         self._access_token = (access_token or "").strip()
-        self._timeout_s = timeout_s
+        self._timeout = httpx.Timeout(
+            connect=min(DEFAULT_CONNECT_TIMEOUT_S, float(timeout_s)),
+            read=float(timeout_s),
+            write=float(timeout_s),
+            pool=min(DEFAULT_POOL_TIMEOUT_S, float(timeout_s)),
+        )
         self._client = client
         self._owns_client = client is None
 
     async def __aenter__(self) -> RelayProviderAdapter:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False)
+            self._client = httpx.AsyncClient(timeout=self._timeout, follow_redirects=False)
             self._owns_client = True
         return self
 
@@ -310,7 +364,7 @@ class RelayProviderAdapter:
 
     def _require_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False)
+            self._client = httpx.AsyncClient(timeout=self._timeout, follow_redirects=False)
             self._owns_client = True
         return self._client
 
@@ -332,23 +386,37 @@ class RelayProviderAdapter:
         op: ProviderOperation,
         dest: DestinationRef,
         t0: float,
+        start_mono: float,
         exc: Exception,
+        *,
+        operation_id: str | None = None,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> ProviderResult[Any]:
         t1 = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
         is_timeout = isinstance(exc, httpx.TimeoutException)
+        is_connect_fail = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
         code = ProviderErrorCode.TIMEOUT if is_timeout else ProviderErrorCode.NETWORK_ERROR
+        # Connect failures happen before the request body reaches the relay;
+        # read timeouts / dropped connections after sending an upload are uncertain.
+        uncertain = bool(op == ProviderOperation.UPLOAD and not is_connect_fail)
         return ProviderResult(
             operation=op,
             destination=dest,
             ok=False,
             dispatch_ts=t0,
             complete_ts=t1,
-            latency_ms=(t1 - t0) * 1000.0,
+            latency_ms=latency_ms,
             error=ProviderError(
                 code=code,
                 message=redact_secrets(f"Relay {op.value} failed ({type(exc).__name__}): {exc}"),
                 retryable=True,
             ),
+            operation_id=operation_id,
+            uncertain=uncertain,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )
 
     def _fail_from_response(
@@ -356,12 +424,20 @@ class RelayProviderAdapter:
         op: ProviderOperation,
         dest: DestinationRef,
         t0: float,
+        start_mono: float,
         resp: httpx.Response,
+        *,
+        operation_id: str | None = None,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> ProviderResult[Any]:
         t1 = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
         raw_code: str | None = None
         msg = f"Relay {op.value} returned HTTP {resp.status_code}."
         raw_rl: Any = None
+        body: Any = None
+        resp_uncertain = False
         try:
             body = resp.json()
             if isinstance(body, dict):
@@ -371,15 +447,19 @@ class RelayProviderAdapter:
                 elif body.get("message"):
                     msg = str(body["message"])
                 raw_rl = body.get("rate_limit")
+                resp_uncertain = bool(body.get("uncertain"))
         except Exception:
             pass
+        relay_ms, upstream_ms, replayed = _parse_timing(body, resp.headers)
         rl = _parse_rate_limit(raw_rl, resp.headers)
         code = _status_to_error_code(resp.status_code, raw_code)
+        uncertain = bool(resp_uncertain or code == ProviderErrorCode.UNCERTAIN_WRITE)
         retryable = code in (
             ProviderErrorCode.RATE_LIMITED,
             ProviderErrorCode.TIMEOUT,
             ProviderErrorCode.NETWORK_ERROR,
             ProviderErrorCode.SERVER_ERROR,
+            ProviderErrorCode.UNCERTAIN_WRITE,
         )
         return ProviderResult(
             operation=op,
@@ -387,7 +467,7 @@ class RelayProviderAdapter:
             ok=False,
             dispatch_ts=t0,
             complete_ts=t1,
-            latency_ms=(t1 - t0) * 1000.0,
+            latency_ms=latency_ms,
             status_code=resp.status_code,
             rate_limit=rl,
             error=ProviderError(
@@ -397,6 +477,13 @@ class RelayProviderAdapter:
                 status_code=resp.status_code,
                 rate_limit=rl,
             ),
+            operation_id=operation_id,
+            replayed=replayed,
+            uncertain=uncertain,
+            relay_duration_ms=relay_ms,
+            upstream_duration_ms=upstream_ms,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )
 
     async def upload(
@@ -407,19 +494,33 @@ class RelayProviderAdapter:
         *,
         filename: str | None = None,
         transfer_id: str | None = None,
+        operation_id: str | None = None,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
+        replica_index: int = 0,
+        content_sha256: str | None = None,
     ) -> ProviderResult[RemoteObjectRef]:
         t0 = time.time()
+        start_mono = time.perf_counter()
         client = self._require_client()
-        hdrs = self._headers(
-            {
-                "Content-Type": "application/octet-stream",
-                "X-TAMS-Provider": destination.provider,
-                "X-TAMS-Alias": destination.alias,
-                "X-TAMS-Chunk-Id": str(int(chunk_id)),
-                "X-TAMS-Filename": (filename or f"chunk_{int(chunk_id):08d}.bin")[:180],
-                "X-TAMS-Transfer-Id": (transfer_id or "")[:120],
-            }
-        )
+        extra_hdrs: dict[str, str] = {
+            "Content-Type": "application/octet-stream",
+            "X-TAMS-Provider": destination.provider,
+            "X-TAMS-Alias": destination.alias,
+            "X-TAMS-Chunk-Id": str(int(chunk_id)),
+            "X-TAMS-Filename": (filename or f"chunk_{int(chunk_id):08d}.bin")[:180],
+            "X-TAMS-Transfer-Id": (transfer_id or "")[:120],
+            HEADER_REPLICA_INDEX: str(max(0, int(replica_index))),
+        }
+        if operation_id:
+            extra_hdrs[HEADER_OPERATION_ID] = str(operation_id).strip()[:120]
+        if content_sha256:
+            extra_hdrs[HEADER_CONTENT_SHA256] = str(content_sha256).strip().lower()[:64]
+        if trace_id:
+            extra_hdrs[HEADER_TRACE_ID] = str(trace_id).strip()[:120]
+        if attempt_id:
+            extra_hdrs[HEADER_ATTEMPT_ID] = str(attempt_id).strip()[:120]
+        hdrs = self._headers(extra_hdrs)
         try:
             resp = await client.post(
                 f"{self.relay_url}/{RELAY_API_VERSION}/chunks/upload",
@@ -427,53 +528,84 @@ class RelayProviderAdapter:
                 headers=hdrs,
             )
         except Exception as exc:
-            return self._fail_from_exc(ProviderOperation.UPLOAD, destination, t0, exc)
+            return self._fail_from_exc(
+                ProviderOperation.UPLOAD, destination, t0, start_mono, exc,
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         if resp.status_code != 200:
-            return self._fail_from_response(ProviderOperation.UPLOAD, destination, t0, resp)
+            return self._fail_from_response(
+                ProviderOperation.UPLOAD, destination, t0, start_mono, resp,
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         t1 = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
         try:
             payload = resp.json()
             ref_raw = payload["remote_ref"]
             ref = RemoteObjectRef.from_dict(ref_raw)
         except Exception as exc:
+            relay_ms, upstream_ms, replayed = _parse_timing(None, resp.headers)
             return ProviderResult(
                 operation=ProviderOperation.UPLOAD,
                 destination=destination,
                 ok=False,
                 dispatch_ts=t0,
                 complete_ts=t1,
-                latency_ms=(t1 - t0) * 1000.0,
+                latency_ms=latency_ms,
                 status_code=resp.status_code,
                 error=ProviderError(
                     code=ProviderErrorCode.BAD_RESPONSE,
                     message=redact_secrets(f"Malformed relay upload response: {exc}"),
-                    retryable=False,
+                    retryable=True,
                     status_code=resp.status_code,
                 ),
+                operation_id=operation_id,
+                replayed=replayed,
+                uncertain=True,
+                relay_duration_ms=relay_ms,
+                upstream_duration_ms=upstream_ms,
+                trace_id=trace_id,
+                attempt_id=attempt_id,
             )
         rl = _parse_rate_limit(payload.get("rate_limit"), resp.headers)
+        relay_ms, upstream_ms, replayed = _parse_timing(payload, resp.headers)
         return ProviderResult(
             operation=ProviderOperation.UPLOAD,
             destination=destination,
             ok=True,
             dispatch_ts=t0,
             complete_ts=t1,
-            latency_ms=(t1 - t0) * 1000.0,
+            latency_ms=latency_ms,
             value=ref,
             bytes_transferred=len(data),
             status_code=resp.status_code,
             rate_limit=rl,
+            operation_id=operation_id,
+            replayed=replayed,
+            relay_duration_ms=relay_ms,
+            upstream_duration_ms=upstream_ms,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )
 
     async def lookup(
         self,
         destination: DestinationRef,
         remote_id: str,
+        *,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> ProviderResult[RemoteObjectRef]:
         t0 = time.time()
+        start_mono = time.perf_counter()
         client = self._require_client()
+        extra_hdrs: dict[str, str] = {"Content-Type": "application/json"}
+        if trace_id:
+            extra_hdrs[HEADER_TRACE_ID] = str(trace_id).strip()[:120]
+        if attempt_id:
+            extra_hdrs[HEADER_ATTEMPT_ID] = str(attempt_id).strip()[:120]
         try:
             resp = await client.post(
                 f"{self.relay_url}/{RELAY_API_VERSION}/chunks/lookup",
@@ -482,15 +614,22 @@ class RelayProviderAdapter:
                     "alias": destination.alias,
                     "remote_id": remote_id,
                 },
-                headers=self._headers({"Content-Type": "application/json"}),
+                headers=self._headers(extra_hdrs),
             )
         except Exception as exc:
-            return self._fail_from_exc(ProviderOperation.LOOKUP, destination, t0, exc)
+            return self._fail_from_exc(
+                ProviderOperation.LOOKUP, destination, t0, start_mono, exc,
+                trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         if resp.status_code != 200:
-            return self._fail_from_response(ProviderOperation.LOOKUP, destination, t0, resp)
+            return self._fail_from_response(
+                ProviderOperation.LOOKUP, destination, t0, start_mono, resp,
+                trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         t1 = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
         try:
             payload = resp.json()
             ref = RemoteObjectRef.from_dict(payload["remote_ref"])
@@ -501,25 +640,33 @@ class RelayProviderAdapter:
                 ok=False,
                 dispatch_ts=t0,
                 complete_ts=t1,
-                latency_ms=(t1 - t0) * 1000.0,
+                latency_ms=latency_ms,
                 status_code=resp.status_code,
                 error=ProviderError(
                     code=ProviderErrorCode.BAD_RESPONSE,
                     message=redact_secrets(f"Malformed relay lookup response: {exc}"),
                     status_code=resp.status_code,
                 ),
+                trace_id=trace_id,
+                attempt_id=attempt_id,
             )
         rl = _parse_rate_limit(payload.get("rate_limit"), resp.headers)
+        relay_ms, upstream_ms, replayed = _parse_timing(payload, resp.headers)
         return ProviderResult(
             operation=ProviderOperation.LOOKUP,
             destination=destination,
             ok=True,
             dispatch_ts=t0,
             complete_ts=t1,
-            latency_ms=(t1 - t0) * 1000.0,
+            latency_ms=latency_ms,
             value=ref,
             status_code=resp.status_code,
             rate_limit=rl,
+            replayed=replayed,
+            relay_duration_ms=relay_ms,
+            upstream_duration_ms=upstream_ms,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )
 
     async def list_objects(
@@ -546,25 +693,45 @@ class RelayProviderAdapter:
             ),
         )
 
-    async def download(self, remote_ref: RemoteObjectRef) -> ProviderResult[bytes]:
+    async def download(
+        self,
+        remote_ref: RemoteObjectRef,
+        *,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
+    ) -> ProviderResult[bytes]:
         t0 = time.time()
+        start_mono = time.perf_counter()
         dest = DestinationRef(remote_ref.provider, remote_ref.destination_alias)
         client = self._require_client()
+        extra_hdrs: dict[str, str] = {"Content-Type": "application/json"}
+        if trace_id:
+            extra_hdrs[HEADER_TRACE_ID] = str(trace_id).strip()[:120]
+        if attempt_id:
+            extra_hdrs[HEADER_ATTEMPT_ID] = str(attempt_id).strip()[:120]
         try:
             resp = await client.post(
                 f"{self.relay_url}/{RELAY_API_VERSION}/chunks/download",
                 json={"remote_ref": remote_ref.to_dict()},
-                headers=self._headers({"Content-Type": "application/json"}),
+                headers=self._headers(extra_hdrs),
             )
         except Exception as exc:
-            return self._fail_from_exc(ProviderOperation.DOWNLOAD, dest, t0, exc)
+            return self._fail_from_exc(
+                ProviderOperation.DOWNLOAD, dest, t0, start_mono, exc,
+                trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         if resp.status_code != 200:
-            return self._fail_from_response(ProviderOperation.DOWNLOAD, dest, t0, resp)
+            return self._fail_from_response(
+                ProviderOperation.DOWNLOAD, dest, t0, start_mono, resp,
+                trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         t1 = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
         blob = bytes(resp.content)
         rl = _parse_rate_limit(None, resp.headers)
+        relay_ms, upstream_ms, replayed = _parse_timing(None, resp.headers)
         expected_sha = (remote_ref.checksum_sha256 or "").strip().lower()
         if expected_sha:
             actual_sha = hashlib.sha256(blob).hexdigest()
@@ -575,7 +742,7 @@ class RelayProviderAdapter:
                     ok=False,
                     dispatch_ts=t0,
                     complete_ts=t1,
-                    latency_ms=(t1 - t0) * 1000.0,
+                    latency_ms=latency_ms,
                     status_code=resp.status_code,
                     rate_limit=rl,
                     error=ProviderError(
@@ -585,6 +752,11 @@ class RelayProviderAdapter:
                         status_code=resp.status_code,
                         rate_limit=rl,
                     ),
+                    replayed=replayed,
+                    relay_duration_ms=relay_ms,
+                    upstream_duration_ms=upstream_ms,
+                    trace_id=trace_id,
+                    attempt_id=attempt_id,
                 )
         return ProviderResult(
             operation=ProviderOperation.DOWNLOAD,
@@ -592,39 +764,69 @@ class RelayProviderAdapter:
             ok=True,
             dispatch_ts=t0,
             complete_ts=t1,
-            latency_ms=(t1 - t0) * 1000.0,
+            latency_ms=latency_ms,
             value=blob,
             bytes_transferred=len(blob),
             status_code=resp.status_code,
             rate_limit=rl,
+            replayed=replayed,
+            relay_duration_ms=relay_ms,
+            upstream_duration_ms=upstream_ms,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )
 
-    async def delete(self, remote_ref: RemoteObjectRef) -> ProviderResult[bool]:
+    async def delete(
+        self,
+        remote_ref: RemoteObjectRef,
+        *,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
+    ) -> ProviderResult[bool]:
         t0 = time.time()
+        start_mono = time.perf_counter()
         dest = DestinationRef(remote_ref.provider, remote_ref.destination_alias)
         client = self._require_client()
+        extra_hdrs: dict[str, str] = {"Content-Type": "application/json"}
+        if trace_id:
+            extra_hdrs[HEADER_TRACE_ID] = str(trace_id).strip()[:120]
+        if attempt_id:
+            extra_hdrs[HEADER_ATTEMPT_ID] = str(attempt_id).strip()[:120]
         try:
             resp = await client.post(
                 f"{self.relay_url}/{RELAY_API_VERSION}/chunks/delete",
                 json={"remote_ref": remote_ref.to_dict()},
-                headers=self._headers({"Content-Type": "application/json"}),
+                headers=self._headers(extra_hdrs),
             )
         except Exception as exc:
-            return self._fail_from_exc(ProviderOperation.DELETE, dest, t0, exc)
+            return self._fail_from_exc(
+                ProviderOperation.DELETE, dest, t0, start_mono, exc,
+                trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         if resp.status_code not in (200, 204):
-            return self._fail_from_response(ProviderOperation.DELETE, dest, t0, resp)
+            return self._fail_from_response(
+                ProviderOperation.DELETE, dest, t0, start_mono, resp,
+                trace_id=trace_id, attempt_id=attempt_id,
+            )
 
         t1 = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
         rl = _parse_rate_limit(None, resp.headers)
+        relay_ms, upstream_ms, replayed = _parse_timing(None, resp.headers)
         return ProviderResult(
             operation=ProviderOperation.DELETE,
             destination=dest,
             ok=True,
             dispatch_ts=t0,
             complete_ts=t1,
-            latency_ms=(t1 - t0) * 1000.0,
+            latency_ms=latency_ms,
             value=True,
             status_code=resp.status_code,
             rate_limit=rl,
+            replayed=replayed,
+            relay_duration_ms=relay_ms,
+            upstream_duration_ms=upstream_ms,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )

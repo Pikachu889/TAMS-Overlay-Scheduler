@@ -65,6 +65,7 @@ class RouteProfile:
     outage_windows: tuple[tuple[float, float], ...] = ()
     jitter_range_s: tuple[float, float] = (0.0, 0.0)
     outage_timeout_s: float = 0.25
+    via_relay: bool = False
 
     @property
     def route_key(self) -> str:
@@ -83,6 +84,10 @@ class ScenarioSpec:
     num_workers: int = 4
     default_retry_delay: float = 0.25
     max_attempts_per_chunk: int = 30
+    shared_uplink_bps: float | None = None
+    relay_bottleneck_bps: float | None = None
+    relay_bandwidth_shifts: tuple[tuple[float, float, float], ...] = ()
+    relay_outage_windows: tuple[tuple[float, float], ...] = ()
 
     @property
     def total_bytes(self) -> int:
@@ -347,6 +352,27 @@ class SharedBandwidthNetwork:
                 else:
                     self._dest_buckets[r.route_key] = (r.rate_limit, r.rate_window_s)
 
+    def relay_state_at(self, t: float) -> tuple[float | None, float]:
+        """Return ``(relay_cap_bps, added_latency_s)`` at virtual time ``t``."""
+        cap = self.scenario.relay_bottleneck_bps
+        added_lat = 0.0
+        for shift_t, new_cap, extra_lat in sorted(self.scenario.relay_bandwidth_shifts, key=lambda x: x[0]):
+            if t >= shift_t:
+                cap = new_cap
+                added_lat = extra_lat
+        return cap, added_lat
+
+    def relay_in_outage_at(self, t: float) -> bool:
+        return any(start <= t < end for start, end in self.scenario.relay_outage_windows)
+
+    def earliest_disruption_start(self) -> float | None:
+        starts: list[float] = [s for s, _ in self.scenario.relay_outage_windows]
+        starts.extend(s for s, _, _ in self.scenario.relay_bandwidth_shifts)
+        for p in self._profiles.values():
+            starts.extend(s for s, _ in p.outage_windows)
+            starts.extend(s for s, _, _ in p.bandwidth_shifts)
+        return min(starts) if starts else None
+
     def link_state_at(self, route_key: str, t: float) -> tuple[float, float]:
         """Return ``(bandwidth_bps, base_latency_s)`` at virtual time ``t``."""
         p = self._profiles[route_key]
@@ -362,6 +388,9 @@ class SharedBandwidthNetwork:
         """Return time-indexed ``L_i(t)`` independent of scheduler decisions."""
         _, base_lat = self.link_state_at(route_key, t)
         p = self._profiles[route_key]
+        if p.via_relay:
+            _, relay_lat = self.relay_state_at(t)
+            base_lat += relay_lat
         j_lo, j_hi = p.jitter_range_s
         if j_hi <= j_lo:
             return base_lat
@@ -379,10 +408,20 @@ class SharedBandwidthNetwork:
 
     def in_outage_at(self, route_key: str, t: float) -> bool:
         p = self._profiles[route_key]
+        if p.via_relay and self.relay_in_outage_at(t):
+            return True
         return any(start <= t < end for start, end in p.outage_windows)
 
     def next_boundary_after(self, t: float) -> float | None:
         nxt: float | None = None
+        for shift_t, _, _ in self.scenario.relay_bandwidth_shifts:
+            if shift_t > t + 1e-12 and (nxt is None or shift_t < nxt):
+                nxt = shift_t
+        for start, end in self.scenario.relay_outage_windows:
+            if start > t + 1e-12 and (nxt is None or start < nxt):
+                nxt = start
+            if end > t + 1e-12 and (nxt is None or end < nxt):
+                nxt = end
         for p in self._profiles.values():
             for shift_t, _, _ in p.bandwidth_shifts:
                 if shift_t > t + 1e-12 and (nxt is None or shift_t < nxt):
@@ -393,6 +432,45 @@ class SharedBandwidthNetwork:
                 if end > t + 1e-12 and (nxt is None or end < nxt):
                     nxt = end
         return nxt
+
+    def compute_active_rates(self, tx_requests: list[_ActiveRequest], t: float) -> dict[int, float]:
+        """Compute instantaneous transmit byte/s per active request under route, relay, and uplink caps."""
+        if not tx_requests:
+            return {}
+        tx_by_route: dict[str, int] = {}
+        relay_count = 0
+        for req in tx_requests:
+            tx_by_route[req.route_key] = tx_by_route.get(req.route_key, 0) + 1
+            if req.profile.via_relay:
+                relay_count += 1
+
+        relay_cap, _ = self.relay_state_at(t)
+        uplink_cap = self.scenario.shared_uplink_bps
+
+        # Step 1: per-route processor sharing
+        rates: dict[int, float] = {}
+        for req in tx_requests:
+            bw, _ = self.link_state_at(req.route_key, t)
+            rates[id(req)] = max(1.0, bw / float(max(1, tx_by_route[req.route_key])))
+
+        # Step 2: cap relayed requests jointly by relay bottleneck (water-filling proportional cap)
+        if relay_cap is not None and relay_count > 0:
+            relayed = [r for r in tx_requests if r.profile.via_relay]
+            total_r = sum(rates[id(r)] for r in relayed)
+            if total_r > relay_cap:
+                scale = max(1.0, relay_cap) / total_r
+                for r in relayed:
+                    rates[id(r)] = max(1.0, rates[id(r)] * scale)
+
+        # Step 3: cap all active requests jointly by shared client uplink
+        if uplink_cap is not None:
+            total_all = sum(rates[id(r)] for r in tx_requests)
+            if total_all > uplink_cap:
+                scale = max(1.0, uplink_cap) / total_all
+                for r in tx_requests:
+                    rates[id(r)] = max(1.0, rates[id(r)] * scale)
+
+        return rates
 
     def consume_token(self, route_key: str, t: float) -> tuple[bool, RateLimitInfo | None]:
         """Check and consume a rate-limit token at virtual time ``t``."""
@@ -469,6 +547,9 @@ class SimRunResult:
     mode: Literal["simulated"] = "simulated"
     timeline_samples: list[dict[str, float]] = field(default_factory=list)
     trace_events: list[dict[str, Any]] = field(default_factory=list)
+    first_success_after_disruption_s: float | None = None
+    shared_failure_detected: bool = False
+    shared_failure_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -585,6 +666,10 @@ def run_simulated_transfer(
     timeline: list[dict[str, float]] = []
     trace_events: list[dict[str, Any]] = []
     next_sample_t = 0.25
+    disruption_start_t = net.earliest_disruption_start()
+    first_success_after_disruption: float | None = None
+    all_routes_relayed = bool(scenario.routes) and all(r.via_relay for r in scenario.routes)
+    saw_relay_outage = False
 
     loop = asyncio.new_event_loop()
     try:
@@ -642,6 +727,8 @@ def run_simulated_transfer(
             worker_wake_at[wid] = None
 
             if net.in_outage_at(rk, sim_t):
+                if prof.via_relay and net.relay_in_outage_at(sim_t):
+                    saw_relay_outage = True
                 active.append(
                     _ActiveRequest(
                         wid, rk, prof, state, fid, cid, sz, attempt, sim_t, last_rk, set(excl),
@@ -689,10 +776,8 @@ def run_simulated_transfer(
 
             # Determine next event dt across active requests, worker wakeups, and network shifts
             dt_candidates: list[float] = []
-            tx_count_by_route: dict[str, int] = {}
-            for req in active:
-                if req.outcome == "ok" and req.rtt_remaining_s <= 1e-12:
-                    tx_count_by_route[req.route_key] = tx_count_by_route.get(req.route_key, 0) + 1
+            tx_reqs = [req for req in active if req.outcome == "ok" and req.rtt_remaining_s <= 1e-12]
+            active_rates = net.compute_active_rates(tx_reqs, sim_t)
 
             for req in active:
                 if req.outcome == "timeout":
@@ -700,9 +785,7 @@ def run_simulated_transfer(
                 elif req.rtt_remaining_s > 1e-12:
                     dt_candidates.append(max(1e-6, req.rtt_remaining_s))
                 else:
-                    bw, _ = net.link_state_at(req.route_key, sim_t)
-                    n_tx = max(1, tx_count_by_route.get(req.route_key, 1))
-                    rate = max(1.0, bw / float(n_tx))
+                    rate = max(1.0, active_rates.get(id(req), 1.0))
                     dt_candidates.append(max(1e-6, req.bytes_remaining / rate))
 
             for wt in worker_wake_at.values():
@@ -739,6 +822,8 @@ def run_simulated_transfer(
                         still_active.append(req)
                 else:
                     if net.in_outage_at(req.route_key, sim_t):
+                        if req.profile.via_relay and net.relay_in_outage_at(sim_t):
+                            saw_relay_outage = True
                         req.outcome = "timeout"
                         req.timeout_remaining_s = 0.0
                         finished.append(req)
@@ -752,9 +837,8 @@ def run_simulated_transfer(
                         else:
                             still_active.append(req)
                     else:
-                        bw, _ = net.link_state_at(req.route_key, sim_t)
-                        n_tx = max(1, tx_count_by_route.get(req.route_key, 1))
-                        req.bytes_remaining -= (bw / float(n_tx)) * dt
+                        rate = max(1.0, active_rates.get(id(req), 1.0))
+                        req.bytes_remaining -= rate * dt
                         if req.bytes_remaining <= 1e-6:
                             finished.append(req)
                         else:
@@ -816,6 +900,12 @@ def run_simulated_transfer(
                 sched_overhead_s += time.perf_counter() - t_rec
 
                 if req.outcome == "ok":
+                    if (
+                        disruption_start_t is not None
+                        and sim_t >= disruption_start_t
+                        and first_success_after_disruption is None
+                    ):
+                        first_success_after_disruption = sim_t
                     ck = (req.file_id, req.chunk_id)
                     if ck not in committed:
                         committed[ck] = _chunk_digest(seed, req.file_id, req.chunk_id, req.size_bytes)
@@ -900,6 +990,17 @@ def run_simulated_transfer(
         mode="simulated",
         timeline_samples=timeline,
         trace_events=trace_events,
+        first_success_after_disruption_s=(
+            round(first_success_after_disruption, 6)
+            if first_success_after_disruption is not None
+            else None
+        ),
+        shared_failure_detected=bool(all_routes_relayed and saw_relay_outage),
+        shared_failure_reason=(
+            "All active routes share one relay failure domain"
+            if (all_routes_relayed and saw_relay_outage)
+            else None
+        ),
     )
 
 

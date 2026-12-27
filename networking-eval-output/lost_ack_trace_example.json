@@ -1,0 +1,106 @@
+{
+  "upstream_upload_calls": 1,
+  "verified_sha256": true,
+  "schema_version": "1.0",
+  "clock_note": "All durations use local monotonic clocks; cross-machine timestamps are never subtracted.",
+  "summary": {
+    "buffered_entries": 3,
+    "max_entries": 20,
+    "recorded_total": 3,
+    "evicted_count": 0,
+    "sampled_out_count": 0,
+    "sample_rate": 1.0,
+    "by_outcome": {
+      "uncertain": 1,
+      "replayed": 1,
+      "ok": 1
+    },
+    "by_path": {
+      "relay": 3
+    },
+    "missing_relay_timing_count": 1
+  },
+  "returned_count": 3,
+  "traces": [
+    {
+      "trace_id": "tr-a397ed4bc37449e2",
+      "attempt_id": "att-fc3ff6288ae5",
+      "transfer_id": "tx-lost-ack-demo",
+      "chunk_id": 0,
+      "operation": "upload",
+      "provider": "discord",
+      "destination_alias": "tams-test-1",
+      "transport_path": "relay",
+      "attempt_number": 1,
+      "outcome": "uncertain",
+      "bytes_transferred": 0,
+      "operation_id": "op-719e333ee414dcef530e005aa3c532f8",
+      "status_code": null,
+      "retry_reason": null,
+      "cooldown_reason": null,
+      "retry_after_s": null,
+      "queue_wait_ms": 6.067,
+      "client_duration_ms": 136.212,
+      "relay_duration_ms": null,
+      "upstream_duration_ms": null,
+      "relay_timing_available": false,
+      "missing_measurements": [
+        "relay_duration_ms",
+        "upstream_duration_ms"
+      ],
+      "recorded_at": "2026-12-27T10:45:18.295229Z"
+    },
+    {
+      "trace_id": "tr-a397ed4bc37449e2",
+      "attempt_id": "att-61b041481c3c",
+      "transfer_id": "tx-lost-ack-demo",
+      "chunk_id": 0,
+      "operation": "upload",
+      "provider": "discord",
+      "destination_alias": "tams-test-1",
+      "transport_path": "relay",
+      "attempt_number": 2,
+      "outcome": "replayed",
+      "bytes_transferred": 7168,
+      "operation_id": "op-719e333ee414dcef530e005aa3c532f8",
+      "status_code": 200,
+      "retry_reason": "lost_ack_idempotent_replay",
+      "cooldown_reason": "uncertain_retry_backoff",
+      "retry_after_s": null,
+      "queue_wait_ms": 20.664,
+      "client_duration_ms": 4.681,
+      "relay_duration_ms": 0.531,
+      "upstream_duration_ms": null,
+      "relay_timing_available": true,
+      "missing_measurements": [
+        "upstream_duration_ms"
+      ],
+      "recorded_at": "2026-12-27T10:45:18.320716Z"
+    },
+    {
+      "trace_id": "tr-6272d3298fd24d5f",
+      "attempt_id": "att-e388c3140e6a",
+      "transfer_id": "tx-lost-ack-demo",
+      "chunk_id": 0,
+      "operation": "download",
+      "provider": "discord",
+      "destination_alias": "tams-test-1",
+      "transport_path": "relay",
+      "attempt_number": 1,
+      "outcome": "ok",
+      "bytes_transferred": 7168,
+      "operation_id": null,
+      "status_code": 200,
+      "retry_reason": null,
+      "cooldown_reason": null,
+      "retry_after_s": null,
+      "queue_wait_ms": 0.076,
+      "client_duration_ms": 4.99,
+      "relay_duration_ms": 1.032,
+      "upstream_duration_ms": 0.706,
+      "relay_timing_available": true,
+      "missing_measurements": [],
+      "recorded_at": "2026-12-27T10:45:18.345831Z"
+    }
+  ]
+}

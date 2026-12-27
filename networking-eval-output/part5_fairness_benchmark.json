@@ -1,0 +1,169 @@
+{
+  "schema_version": "1.0",
+  "mode": "actual_local_http",
+  "base_seed": 7500,
+  "results": [
+    {
+      "mode": "actual_local_http",
+      "scenario": "small_behind_large",
+      "scheduler_mode": "fifo_serial",
+      "total_bytes": 1703936,
+      "total_time_s": 1.0493,
+      "aggregate_goodput_mbps": 12.991,
+      "small_file": "small_b",
+      "small_file_first_progress_s": 0.9825,
+      "small_file_completion_s": 1.0493,
+      "per_file": {
+        "large_a": {
+          "size_bytes": 1572864,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.0381,
+          "completion_s": 0.9308
+        },
+        "small_b": {
+          "size_bytes": 131072,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.9825,
+          "completion_s": 1.0493
+        }
+      }
+    },
+    {
+      "mode": "actual_local_http",
+      "scenario": "small_behind_large",
+      "scheduler_mode": "fair_drr",
+      "total_bytes": 1703936,
+      "total_time_s": 1.0673,
+      "aggregate_goodput_mbps": 12.772,
+      "small_file": "small_b",
+      "small_file_first_progress_s": 0.2087,
+      "small_file_completion_s": 0.2979,
+      "per_file": {
+        "large_a": {
+          "size_bytes": 1572864,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.0881,
+          "completion_s": 1.063
+        },
+        "small_b": {
+          "size_bytes": 131072,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.2087,
+          "completion_s": 0.2979
+        }
+      }
+    },
+    {
+      "mode": "actual_local_http",
+      "scenario": "mixed_simultaneous",
+      "scheduler_mode": "fifo_serial",
+      "total_bytes": 2195456,
+      "total_time_s": 1.3832,
+      "aggregate_goodput_mbps": 12.698,
+      "small_file": "small_c",
+      "small_file_first_progress_s": 1.2936,
+      "small_file_completion_s": 1.3831,
+      "per_file": {
+        "large_a": {
+          "size_bytes": 1572864,
+          "chunk_size_bytes": 131072,
+          "first_progress_s": 0.0661,
+          "completion_s": 0.8082
+        },
+        "medium_b": {
+          "size_bytes": 524288,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.8622,
+          "completion_s": 1.2561
+        },
+        "small_c": {
+          "size_bytes": 98304,
+          "chunk_size_bytes": 32768,
+          "first_progress_s": 1.2936,
+          "completion_s": 1.3831
+        }
+      }
+    },
+    {
+      "mode": "actual_local_http",
+      "scenario": "mixed_simultaneous",
+      "scheduler_mode": "fair_drr",
+      "total_bytes": 2195456,
+      "total_time_s": 1.3468,
+      "aggregate_goodput_mbps": 13.041,
+      "small_file": "small_c",
+      "small_file_first_progress_s": 0.1928,
+      "small_file_completion_s": 0.5322,
+      "per_file": {
+        "large_a": {
+          "size_bytes": 1572864,
+          "chunk_size_bytes": 131072,
+          "first_progress_s": 0.2208,
+          "completion_s": 1.3431
+        },
+        "medium_b": {
+          "size_bytes": 524288,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.1398,
+          "completion_s": 1.0744
+        },
+        "small_c": {
+          "size_bytes": 98304,
+          "chunk_size_bytes": 32768,
+          "first_progress_s": 0.1928,
+          "completion_s": 0.5322
+        }
+      }
+    },
+    {
+      "mode": "actual_local_http",
+      "scenario": "cooldown_isolation",
+      "scheduler_mode": "fifo_serial",
+      "total_bytes": 786432,
+      "total_time_s": 0.5265,
+      "aggregate_goodput_mbps": 11.95,
+      "small_file": "file_b",
+      "small_file_first_progress_s": 0.3799,
+      "small_file_completion_s": 0.5265,
+      "per_file": {
+        "file_a": {
+          "size_bytes": 524288,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.0402,
+          "completion_s": 0.3359
+        },
+        "file_b": {
+          "size_bytes": 262144,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.3799,
+          "completion_s": 0.5265
+        }
+      }
+    },
+    {
+      "mode": "actual_local_http",
+      "scenario": "cooldown_isolation",
+      "scheduler_mode": "fair_drr",
+      "total_bytes": 786432,
+      "total_time_s": 0.521,
+      "aggregate_goodput_mbps": 12.075,
+      "small_file": "file_b",
+      "small_file_first_progress_s": 0.16,
+      "small_file_completion_s": 0.3958,
+      "per_file": {
+        "file_a": {
+          "size_bytes": 524288,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.0888,
+          "completion_s": 0.5174
+        },
+        "file_b": {
+          "size_bytes": 262144,
+          "chunk_size_bytes": 65536,
+          "first_progress_s": 0.16,
+          "completion_s": 0.3958
+        }
+      }
+    }
+  ]
+}

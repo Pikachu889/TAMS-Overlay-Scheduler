@@ -132,9 +132,12 @@ from tams.previews import (
     read_text_preview,
 )
 from tams.runtime_paths import asset_path, bundle_root, is_frozen
+from tams.replication import analyze_manifest_diversity, normalize_replication_policy
+from tams.fair_scheduler import FairFileTask, FairMultiFileScheduler
 from tams.security import redact_secrets, resolve_safe_child, sanitize_filename
 from tams.settings import SettingsStore, default_settings, provider_chunk_choices
 from tams.storage_manager import execute_cleanup, preview_cleanup, scan_storage
+from tams.tracing import TraceStore
 
 ROOT_DIR = bundle_root()
 UI_HTML_PATH = asset_path("ui_static.html")
@@ -1416,6 +1419,7 @@ class TransferJob:
     policy: str
     replication_factor: int
     verify_round_trip: bool = False
+    replication_policy: str = "default"
     state: str = "created"
     mode: str = "mock"
     size_bytes: int = 0
@@ -1509,6 +1513,7 @@ class TransferService:
         self.history = HistoryStore(db_path)
         self.batch_queue = BatchQueueStore(db_path)
         self.activity = ActivityStore(db_path)
+        self.trace_store = TraceStore(max_entries=500)
         self.admin_auth = AdminAuthManager()
         self.guest_activity = GuestActivityStore(db_path)
         self._guest_throttle: dict[tuple[str, str], float] = {}
@@ -1731,6 +1736,26 @@ class TransferService:
     def effective_relay_token(self) -> str:
         return os.environ.get("TAMS_RELAY_TOKEN", "").strip()
 
+    def _has_any_direct_external_config(self) -> bool:
+        if not self.config_path.is_file():
+            return False
+        try:
+            cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        if not isinstance(cfg, dict):
+            return False
+        hooks = cfg.get("webhooks")
+        if isinstance(hooks, list) and any(isinstance(u, str) and u.strip() and not u.strip().startswith("PASTE_") for u in hooks):
+            return True
+        tg_tok = cfg.get("telegram-bot-api")
+        if isinstance(tg_tok, list) and tg_tok and str(tg_tok[0]).strip():
+            return True
+        r2 = cfg.get("cloudflare-r2")
+        if isinstance(r2, dict) and all(isinstance(r2.get(k), str) and r2[k].strip() and not r2[k].startswith("PASTE_") for k in ("endpoint_url", "bucket", "access_key_id", "secret_access_key")):
+            return True
+        return False
+
     def invalidate_relay_cache(self) -> None:
         with self._relay_cache_lock:
             self._relay_cache_at = 0.0
@@ -1774,6 +1799,11 @@ class TransferService:
             "destinations": list(res.get("destinations") or []),
             "limits": res.get("limits") or {},
             "error": res.get("error"),
+            "shared_relay_failure_domain": bool(
+                res.get("ok")
+                and res.get("destinations")
+                and not self._has_any_direct_external_config()
+            ),
         }
         with self._relay_cache_lock:
             self._relay_cache_at = now
@@ -2677,10 +2707,21 @@ class TransferService:
         max_detail_chunks = 200
         chunks_truncated = False
         chunk_map_preview: dict[str, Any] | None = None
+        diversity_info: dict[str, Any] | None = None
         if mf_path_raw and Path(mf_path_raw).is_file():
             try:
                 mf = load_manifest(Path(mf_path_raw))
                 chunks_total = int(mf.chunk_count)
+                relay_url_cur = self.effective_relay_url()
+                access_map: dict[str, str] = {}
+                if relay_url_cur:
+                    for dest_meta in self.get_destinations():
+                        did = str(dest_meta.get("id") or "")
+                        if dest_meta.get("via_relay"):
+                            access_map[did] = f"relay:{relay_url_cur}"
+                        else:
+                            access_map[did] = f"direct:{str(dest_meta.get('provider') or '').lower()}"
+                diversity_info = analyze_manifest_diversity(mf, route_access_map=access_map)
                 chunk_map_preview = build_chunk_map(
                     mf,
                     chunk_availability=chunk_avail_map,
@@ -2811,6 +2852,7 @@ class TransferService:
         rec["missing_remote_ref_chunks"] = missing_refs
         rec["manifest_error"] = manifest_error
         rec["chunk_map_preview"] = chunk_map_preview
+        rec["diversity"] = diversity_info
         return rec
 
     def get_chunk_map(
@@ -3052,6 +3094,7 @@ class TransferService:
         chunk_size_bytes: int = 256 * 1024,
         policy: str = "tams",
         replication_factor: int = 1,
+        replication_policy: str = "default",
         submission_id: str | None = None,
     ) -> dict[str, Any]:
         cleaned = [str(p).strip() for p in source_paths if str(p).strip()]
@@ -3059,6 +3102,20 @@ class TransferService:
             return {"ok": False, "error": "Provide at least one file path to enqueue."}
         if not destinations:
             return {"ok": False, "error": "Select at least one destination."}
+        norm_rep_policy = normalize_replication_policy(replication_policy)
+        eff_rf = max(2, int(replication_factor)) if norm_rep_policy == "provider_diverse" else max(1, int(replication_factor))
+        if norm_rep_policy == "provider_diverse":
+            distinct_provs = {str(d).split(":", 1)[0].strip().lower() for d in destinations if str(d).strip()}
+            if len(distinct_provs) < eff_rf:
+                return {
+                    "ok": False,
+                    "status_code": 400,
+                    "error": (
+                        f"Provider-diverse replication (R={eff_rf}) requires at least {eff_rf} distinct storage providers "
+                        f"among selected destinations (got {len(distinct_provs)}: {sorted(distinct_provs)}). "
+                        "Multiple aliases on one provider do not count."
+                    ),
+                }
         if submission_id is not None:
             try:
                 submission_id = uuid.UUID(submission_id).hex
@@ -3070,7 +3127,8 @@ class TransferService:
                 destinations=destinations,
                 chunk_size_bytes=chunk_size_bytes,
                 policy=policy,
-                replication_factor=replication_factor,
+                replication_factor=eff_rf,
+                replication_policy=norm_rep_policy,
                 submission_id=submission_id,
             )
         except ValueError as exc:
@@ -3164,6 +3222,7 @@ class TransferService:
             chunk_size_bytes=job.chunk_size_bytes,
             policy=job.policy,
             replication_factor=job.replication_factor,
+            replication_policy=job.replication_policy,
             verify_round_trip=job.verify_round_trip,
             resume=True,
         )
@@ -3318,6 +3377,7 @@ class TransferService:
                 chunk_size_bytes=active.chunk_size_bytes,
                 policy=active.policy,
                 replication_factor=active.replication_factor,
+                replication_policy=active.replication_policy,
                 verify_round_trip=active.verify_round_trip,
                 resume=True,
             )
@@ -3382,21 +3442,296 @@ class TransferService:
                     if self._shutting_down:
                         self._batch_worker_running = False
                         return
-                    rec = self.batch_queue.next_queued_job()
-                    if rec is None:
+                    first = self.batch_queue.next_queued_job()
+                    if first is None:
                         self._batch_worker_running = False
                         return
-                job_id = rec["job_id"]
                 try:
-                    self._execute_batch_job(rec)
+                    asyncio.run(self._run_fair_batch_wave(first))
                 except Exception as exc:
-                    self.batch_queue.update_job(job_id, state="failed", error=redact_secrets(str(exc)))
-                finally:
-                    self._batch_job_events.pop(job_id, None)
+                    if first.get("job_id"):
+                        rec = self.batch_queue.get_job(first["job_id"])
+                        if rec and rec.get("state") in ("queued", "running"):
+                            self.batch_queue.update_job(first["job_id"], state="failed", error=redact_secrets(str(exc)))
         except Exception:
             with self._lock:
                 self._batch_worker_running = False
             raise
+
+    async def _run_fair_batch_wave(self, first_rec: dict[str, Any]) -> None:
+        """Run up to ``max_active_files`` queued batch jobs fairly via byte-aware DRR."""
+        active_adapters: list[Any] = []
+        active_jobs: dict[str, TransferJob] = {}
+        claimed_ids: set[str] = set()
+
+        def _prepare_task(rec: dict[str, Any]) -> FairFileTask | None:
+            job_id = rec["job_id"]
+            if job_id in claimed_ids:
+                return None
+            claimed_ids.add(job_id)
+            src = Path(rec["source_path"])
+            if not src.is_file():
+                self.batch_queue.update_job(job_id, state="failed", error=f"Source file not found: {src.name}")
+                return None
+
+            tx_id = rec.get("transfer_id") or f"tx-{uuid.uuid4().hex[:10]}"
+            tx_dir = self.work_dir / tx_id
+            tx_dir.mkdir(parents=True, exist_ok=True)
+            destinations = list(rec["destinations"])
+            mode = "mock" if all(d.startswith("mock:") for d in destinations) else "live"
+            resume = (tx_dir / "manifest.json").is_file()
+
+            cancel_ev = threading.Event()
+            pause_ev = threading.Event()
+            self._batch_job_events[job_id] = (cancel_ev, pause_ev)
+
+            job = TransferJob(
+                transfer_id=tx_id,
+                filename=src.name,
+                source_path=src,
+                output_path=tx_dir / f"verified_{src.name}",
+                manifest_path=tx_dir / "manifest.json",
+                chunks_dir=tx_dir / "chunks",
+                dl_dir=tx_dir / "downloaded",
+                chunk_size_bytes=int(rec["chunk_size_bytes"]),
+                destinations=destinations,
+                policy=str(rec["policy"]),
+                replication_factor=int(rec["replication_factor"]),
+                replication_policy=normalize_replication_policy(str(rec.get("replication_policy") or "default")),
+                mode=mode,
+                size_bytes=src.stat().st_size,
+                cooldowns={d: "ready" for d in destinations},
+                cancel_event=cancel_ev,
+                pause_event=pause_ev,
+            )
+            try:
+                job.state = "splitting"
+                job.updated_at = utc_now_iso()
+                mf = split_file_streaming(
+                    job.source_path,
+                    job.chunks_dir,
+                    job.manifest_path,
+                    job.chunk_size_bytes,
+                    transfer_id=job.transfer_id,
+                    resume=resume,
+                    cancel_event=job.cancel_event,
+                )
+                job.chunk_count = mf.chunk_count
+                job.whole_file_sha256 = mf.whole_file_sha256
+                self._sync_chunks_from_manifest(job)
+            except TransferCancelledError:
+                st = "paused" if pause_ev.is_set() else "cancelled"
+                job.state = st
+                self._record(job)
+                self.batch_queue.update_job(job_id, state=st, transfer_id=tx_id, size_bytes=job.size_bytes)
+                self._batch_job_events.pop(job_id, None)
+                return None
+            except Exception as exc:
+                err = redact_secrets(f"{type(exc).__name__}: {exc}")
+                job.state = "failed"
+                job.error = err
+                self._record(job)
+                self.batch_queue.update_job(job_id, state="failed", transfer_id=tx_id, size_bytes=job.size_bytes, error=err)
+                self._batch_job_events.pop(job_id, None)
+                return None
+            active_jobs[job_id] = job
+            with self._lock:
+                self._active_job = job
+            job.state = "uploading"
+            job.updated_at = utc_now_iso()
+            self.batch_queue.update_job(
+                job_id,
+                state="running",
+                transfer_id=tx_id,
+                size_bytes=job.size_bytes,
+                total_chunks=_compute_total_chunks(job.size_bytes, job.chunk_size_bytes),
+                error=None,
+            )
+            self._record(job)
+            # Placeholder task; routes attached asynchronously below.
+            return FairFileTask(
+                file_id=job_id,
+                transfer_id=tx_id,
+                manifest_path=job.manifest_path,
+                chunks_dir=job.chunks_dir,
+                routes=[],
+                policy="rr" if job.policy == "rr" else "tams",
+                replication_factor=job.replication_factor,
+                replication_policy=job.replication_policy,
+                cancel_event=cancel_ev,
+                pause_event=pause_ev,
+            )
+
+        async def _build_and_wire(rec: dict[str, Any]) -> FairFileTask | None:
+            job_id = rec["job_id"]
+            task = _prepare_task(rec)
+            if task is None:
+                return None
+            job = active_jobs[job_id]
+            try:
+                routes, to_close = await self._build_routes(job)
+                active_adapters.extend(to_close)
+                task.routes = routes
+            except Exception as exc:
+                err = redact_secrets(f"{type(exc).__name__}: {exc}")
+                job.state = "failed"
+                job.error = err
+                self._record(job)
+                self.batch_queue.update_job(job_id, state="failed", transfer_id=job.transfer_id, size_bytes=job.size_bytes, error=err)
+                self._batch_job_events.pop(job_id, None)
+                active_jobs.pop(job_id, None)
+                return None
+
+            def _on_prog(snap: dict[str, Any], _job: TransferJob = job, _jid: str = job_id) -> None:
+                _job.bytes_uploaded = max(int(_job.bytes_uploaded), int(snap.get("bytes_uploaded") or 0))
+                _job.per_destination_chunks = dict(snap.get("per_destination_chunks") or {})
+                for d in _job.destinations:
+                    _job.cooldowns[d] = "active" if _job.per_destination_chunks.get(d, 0) > 0 else "idle"
+                self._sync_chunks_from_manifest(_job)
+                self.batch_queue.update_job(
+                    _jid,
+                    bytes_uploaded=_job.bytes_uploaded,
+                    completed_chunks=int(snap.get("completed_chunks") or 0),
+                    total_chunks=int(snap.get("total_chunks") or _job.chunk_count),
+                    per_destination_chunks=_job.per_destination_chunks,
+                )
+
+            def _on_done(snap: dict[str, Any], _job: TransferJob = job, _jid: str = job_id) -> None:
+                st = str(snap.get("status") or "failed")
+                err = snap.get("error")
+                if st == "uploaded":
+                    _job.state = "uploaded"
+                    _job.verified = False
+                elif st in ("paused", "cancelled"):
+                    _job.state = st
+                else:
+                    _job.state = "failed"
+                    _job.error = err
+                _job.eta_seconds = None
+                _job.updated_at = utc_now_iso()
+                completed_chunks, total_chunks_final, per_dest_final, confirmed_bytes = self._extract_job_chunk_snapshot(_job)
+                _job.bytes_uploaded = max(int(_job.bytes_uploaded), confirmed_bytes)
+                _job.per_destination_chunks = per_dest_final
+                self._sync_chunks_from_manifest(_job)
+                self._record(_job)
+                self.batch_queue.update_job(
+                    _jid,
+                    state=_job.state,
+                    transfer_id=_job.transfer_id,
+                    size_bytes=_job.size_bytes,
+                    bytes_uploaded=_job.bytes_uploaded,
+                    bytes_downloaded=_job.bytes_downloaded,
+                    bytes_verified=_job.bytes_verified,
+                    completed_chunks=completed_chunks,
+                    total_chunks=total_chunks_final,
+                    per_destination_chunks=per_dest_final,
+                    error=_job.error,
+                )
+                self._batch_job_events.pop(_jid, None)
+
+            task.on_progress = _on_prog
+            task.on_complete = _on_done
+            return task
+
+        pending_build: list[dict[str, Any]] = [first_rec]
+        for cand in self.batch_queue.list_jobs():
+            if len(pending_build) >= 4:
+                break
+            if cand.get("state") == "queued" and cand.get("job_id") != first_rec.get("job_id"):
+                pending_build.append(cand)
+
+        initial_tasks: list[FairFileTask] = []
+        for rec in pending_build:
+            with self._lock:
+                if self._shutting_down:
+                    break
+            t = await _build_and_wire(rec)
+            if t is not None:
+                initial_tasks.append(t)
+
+        # Dynamically poll any newly enqueued jobs while the wave is running (mock-safe).
+        def _poll_more(slots: int) -> list[FairFileTask]:
+            with self._lock:
+                if self._shutting_down:
+                    return []
+            picked: list[FairFileTask] = []
+            for cand in self.batch_queue.list_jobs():
+                if len(picked) >= slots:
+                    break
+                jid = cand.get("job_id")
+                if cand.get("state") != "queued" or jid in claimed_ids:
+                    continue
+                if not all(str(d).startswith("mock:") for d in (cand.get("destinations") or [])):
+                    continue
+                task = _prepare_task(cand)
+                if task is None:
+                    continue
+                job = active_jobs[jid]
+                task.routes = [
+                    RouteDescriptor(DestinationRef("mock", str(d).split(":", 1)[1]), self._shared_mock_adapter)
+                    for d in job.destinations
+                ]
+                def _on_prog(snap: dict[str, Any], _job: TransferJob = job, _jid: str = jid) -> None:
+                    _job.bytes_uploaded = max(int(_job.bytes_uploaded), int(snap.get("bytes_uploaded") or 0))
+                    _job.per_destination_chunks = dict(snap.get("per_destination_chunks") or {})
+                    self._sync_chunks_from_manifest(_job)
+                    self.batch_queue.update_job(
+                        _jid,
+                        bytes_uploaded=_job.bytes_uploaded,
+                        completed_chunks=int(snap.get("completed_chunks") or 0),
+                        total_chunks=int(snap.get("total_chunks") or _job.chunk_count),
+                        per_destination_chunks=_job.per_destination_chunks,
+                    )
+                def _on_done(snap: dict[str, Any], _job: TransferJob = job, _jid: str = jid) -> None:
+                    st = str(snap.get("status") or "failed")
+                    _job.state = st if st in ("uploaded", "paused", "cancelled") else "failed"
+                    _job.error = snap.get("error") if _job.state == "failed" else None
+                    _job.eta_seconds = None
+                    _job.updated_at = utc_now_iso()
+                    completed_chunks, total_chunks_final, per_dest_final, confirmed_bytes = self._extract_job_chunk_snapshot(_job)
+                    _job.bytes_uploaded = max(int(_job.bytes_uploaded), confirmed_bytes)
+                    _job.per_destination_chunks = per_dest_final
+                    self._sync_chunks_from_manifest(_job)
+                    self._record(_job)
+                    self.batch_queue.update_job(
+                        _jid,
+                        state=_job.state,
+                        transfer_id=_job.transfer_id,
+                        size_bytes=_job.size_bytes,
+                        bytes_uploaded=_job.bytes_uploaded,
+                        bytes_downloaded=_job.bytes_downloaded,
+                        bytes_verified=_job.bytes_verified,
+                        completed_chunks=completed_chunks,
+                        total_chunks=total_chunks_final,
+                        per_destination_chunks=per_dest_final,
+                        error=_job.error,
+                    )
+                    self._batch_job_events.pop(_jid, None)
+                task.on_progress = _on_prog
+                task.on_complete = _on_done
+                picked.append(task)
+            return picked
+
+        try:
+            if initial_tasks:
+                scheduler = FairMultiFileScheduler(
+                    max_global_workers=6,
+                    max_active_files=4,
+                    trace_store=self.trace_store,
+                    poll_new_files=_poll_more,
+                )
+                await scheduler.run(initial_tasks)
+        finally:
+            seen_close: set[int] = set()
+            for ad in active_adapters:
+                if id(ad) in seen_close:
+                    continue
+                seen_close.add(id(ad))
+                if hasattr(ad, "aclose"):
+                    try:
+                        await ad.aclose()
+                    except Exception:
+                        pass
 
     def _execute_batch_job(self, rec: dict[str, Any]) -> None:
         job_id = rec["job_id"]
@@ -3428,6 +3763,7 @@ class TransferService:
             destinations=destinations,
             policy=str(rec["policy"]),
             replication_factor=int(rec["replication_factor"]),
+            replication_policy=normalize_replication_policy(str(rec.get("replication_policy") or "default")),
             mode=mode,
             size_bytes=src.stat().st_size,
             cooldowns={d: "ready" for d in destinations},
@@ -3554,6 +3890,7 @@ class TransferService:
         chunk_size_bytes: int = 256 * 1024,
         policy: str = "tams",
         replication_factor: int = 1,
+        replication_policy: str = "default",
         verify_round_trip: bool = False,
         resume: bool = False,
     ) -> dict[str, Any]:
@@ -3562,6 +3899,19 @@ class TransferService:
             return {"ok": False, "error": f"Source file not found: {src.name}"}
         if not destinations:
             return {"ok": False, "error": "Select at least one destination."}
+        norm_rep_policy = normalize_replication_policy(replication_policy)
+        eff_rf = max(2, int(replication_factor)) if norm_rep_policy == "provider_diverse" else max(1, int(replication_factor))
+        if norm_rep_policy == "provider_diverse":
+            distinct_provs = {str(d).split(":", 1)[0].strip().lower() for d in destinations if str(d).strip()}
+            if len(distinct_provs) < eff_rf:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"Provider-diverse replication (R={eff_rf}) requires at least {eff_rf} distinct storage providers "
+                        f"among selected destinations (got {len(distinct_provs)}: {sorted(distinct_provs)}). "
+                        "Multiple aliases on one provider do not count."
+                    ),
+                }
 
         with self._lock:
             if resume and self._active_job is not None:
@@ -3586,7 +3936,8 @@ class TransferService:
                     chunk_size_bytes=max(1024, int(chunk_size_bytes)),
                     destinations=list(destinations),
                     policy="rr" if policy == "rr" else "tams",
-                    replication_factor=max(1, int(replication_factor)),
+                    replication_factor=eff_rf,
+                    replication_policy=norm_rep_policy,
                     verify_round_trip=bool(verify_round_trip),
                     mode=mode,
                     size_bytes=src.stat().st_size,
@@ -4594,6 +4945,7 @@ class TransferService:
         chunk_size_bytes: int = 256 * 1024,
         policy: str = "tams",
         replication_factor: int = 1,
+        replication_policy: str = "default",
         verify_round_trip: bool = False,
         free_disk_bytes: int | None = None,
     ) -> dict[str, Any]:
@@ -4649,6 +5001,8 @@ class TransferService:
             chunk_size_bytes=int(chunk_size_bytes),
             policy=policy,
             replication_factor=replication_factor,
+            replication_policy=replication_policy,
+            relay_url=self.effective_relay_url(),
             verify_round_trip=verify_round_trip,
             history_rows=self.history.list_recent(limit=200),
             free_disk_bytes=free_bytes,
@@ -4822,6 +5176,8 @@ class TransferService:
                 policy="rr" if job.policy == "rr" else "tams",
                 num_workers=min(6, max(1, len(routes))),
                 replication_factor=job.replication_factor,
+                replication_policy=normalize_replication_policy(job.replication_policy),
+                trace_store=self.trace_store,
             )
             job.bytes_uploaded = up_sum.bytes_uploaded
             job.per_destination_chunks = dict(up_sum.per_destination_chunks)
@@ -4850,7 +5206,8 @@ class TransferService:
             self._record(job)
 
             _, dl_sum = await schedule_download_multipath(
-                routes, job.manifest_path, job.dl_dir, num_workers=min(6, max(1, len(routes)))
+                routes, job.manifest_path, job.dl_dir, num_workers=min(6, max(1, len(routes))),
+                trace_store=self.trace_store,
             )
             job.bytes_downloaded = dl_sum.bytes_downloaded
             job.bytes_verified = dl_sum.bytes_verified
@@ -4914,6 +5271,7 @@ PROTECTED_ADMIN_GET_PATHS: frozenset[str] = frozenset(
         "/api/admin/summary",
         "/api/admin/activity_summary",
         "/api/admin/guest_activity",
+        "/api/admin/traces",
         "/api/dashboard",
         "/api/dashboard/export",
         "/api/demo/report",
@@ -5103,6 +5461,28 @@ def make_handler(service: TransferService):
                     return
                 if parsed.path == "/api/admin/activity_summary":
                     self._send_json(200, service.get_admin_activity_summary())
+                    return
+                if parsed.path == "/api/admin/traces":
+                    qs = parse_qs(parsed.query)
+                    tid = (qs.get("transfer_id") or [""])[0].strip() or None
+                    trace_id = (qs.get("trace_id") or [""])[0].strip() or None
+                    op_id = (qs.get("operation_id") or [""])[0].strip() or None
+                    lim_raw = (qs.get("limit") or ["200"])[0]
+                    try:
+                        lim = max(1, min(500, int(lim_raw)))
+                    except ValueError:
+                        lim = 200
+                    try:
+                        export = service.trace_store.export_bounded(
+                            transfer_id=tid,
+                            trace_id=trace_id,
+                            operation_id=op_id,
+                            limit=lim,
+                        )
+                    except ValueError as exc:
+                        self._send_json(500, {"ok": False, "error": redact_secrets(str(exc))})
+                        return
+                    self._send_json(200, {"ok": True, **export})
                     return
             if parsed.path in ("/", "/index.html"):
                 self._record_guest_visit(force=True)
@@ -6001,6 +6381,7 @@ def make_handler(service: TransferService):
                     chunk_size_bytes=csize,
                     policy=str(body.get("policy", "tams")),
                     replication_factor=rep,
+                    replication_policy=str(body.get("replication_policy", "default")),
                     verify_round_trip=bool(body.get("verify_round_trip", False)),
                 )
                 self._send_json(200 if res.get("ok") else 400, res)
@@ -6014,6 +6395,7 @@ def make_handler(service: TransferService):
                     chunk_size_bytes=int(body.get("chunk_size_bytes", 256 * 1024)),
                     policy=str(body.get("policy", "tams")),
                     replication_factor=int(body.get("replication_factor", 1)),
+                    replication_policy=str(body.get("replication_policy", "default")),
                     verify_round_trip=bool(body.get("verify_round_trip", False)),
                     resume=bool(body.get("resume", False)),
                 )
@@ -6040,6 +6422,7 @@ def make_handler(service: TransferService):
                     chunk_size_bytes=job.chunk_size_bytes,
                     policy=job.policy,
                     replication_factor=job.replication_factor,
+                    replication_policy=job.replication_policy,
                     resume=True,
                 )
                 self._send_json(200 if res.get("ok") else 400, res)
@@ -6210,6 +6593,7 @@ def make_handler(service: TransferService):
                     chunk_size_bytes=int(body.get("chunk_size_bytes", 256 * 1024)),
                     policy=str(body.get("policy", "tams")),
                     replication_factor=int(body.get("replication_factor", 1)),
+                    replication_policy=str(body.get("replication_policy", "default")),
                     submission_id=str(body["submission_id"]) if body.get("submission_id") is not None else None,
                 )
                 self._send_json(200 if res.get("ok") else int(res.get("status_code", 400)), res)

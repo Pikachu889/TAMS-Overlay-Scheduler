@@ -1,0 +1,206 @@
+{
+  "schema_version": "1.0",
+  "mode": "authorized_live_wan",
+  "executed_at": "2026-12-27T10:44:04.251154Z",
+  "relay_host": "tams-relay.tams-relay-app.workers.dev",
+  "budget_bytes_cap": 2097152,
+  "bytes_uploaded_total": 196608,
+  "health": {
+    "status_code": 200,
+    "body": {
+      "ok": true,
+      "service": "tams-relay",
+      "protocol": "v1",
+      "auth_required": false
+    }
+  },
+  "destinations": [
+    {
+      "provider": "discord",
+      "alias": "tams-test-1",
+      "configured": true
+    },
+    {
+      "provider": "discord",
+      "alias": "tams-test-2",
+      "configured": true
+    },
+    {
+      "provider": "discord",
+      "alias": "tams-test-3",
+      "configured": true
+    },
+    {
+      "provider": "telegram",
+      "alias": "tams-test-1",
+      "configured": true
+    },
+    {
+      "provider": "telegram",
+      "alias": "tams-test-2",
+      "configured": true
+    },
+    {
+      "provider": "telegram",
+      "alias": "tams-test-3",
+      "configured": true
+    },
+    {
+      "provider": "r2",
+      "alias": "tams-r2-1",
+      "configured": true
+    }
+  ],
+  "route_checks": [
+    {
+      "provider": "discord",
+      "alias": "tams-test-1",
+      "size_bytes": 65536,
+      "upload_ok": true,
+      "download_ok": true,
+      "sha256_verified": true,
+      "relay_timing_available": true,
+      "client_duration_ms": 1198.05,
+      "relay_duration_ms": 555.0,
+      "upstream_duration_ms": 555.0,
+      "upload_status": 200,
+      "download_status": 200,
+      "download_client_ms": 805.11
+    },
+    {
+      "provider": "telegram",
+      "alias": "tams-test-1",
+      "size_bytes": 65536,
+      "upload_ok": true,
+      "download_ok": true,
+      "sha256_verified": true,
+      "relay_timing_available": true,
+      "client_duration_ms": 1497.3,
+      "relay_duration_ms": 730.0,
+      "upstream_duration_ms": 730.0,
+      "upload_status": 200,
+      "download_status": 200,
+      "download_client_ms": 1437.12
+    },
+    {
+      "provider": "r2",
+      "alias": "tams-r2-1",
+      "size_bytes": 65536,
+      "upload_ok": true,
+      "download_ok": true,
+      "sha256_verified": true,
+      "relay_timing_available": true,
+      "client_duration_ms": 1932.41,
+      "relay_duration_ms": 1263.0,
+      "upstream_duration_ms": 1263.0,
+      "upload_status": 200,
+      "download_status": 200,
+      "download_client_ms": 653.2
+    }
+  ],
+  "r2_idempotency_check": {
+    "replay_ok": true,
+    "replayed": true,
+    "same_remote_id": true,
+    "conflict_status": 409,
+    "conflict_rejected_409": true
+  },
+  "cleanup": [
+    {
+      "provider": "discord",
+      "alias": "tams-test-1",
+      "deleted": true,
+      "status": 200
+    },
+    {
+      "provider": "telegram",
+      "alias": "tams-test-1",
+      "deleted": true,
+      "status": 200
+    },
+    {
+      "provider": "r2",
+      "alias": "tams-r2-1",
+      "deleted": true,
+      "status": 200
+    }
+  ],
+  "trace_sample": [
+    {
+      "trace_id": "tr-3c68383fee1a4b50",
+      "attempt_id": "att-686bb9613971",
+      "transfer_id": "tx-live-d2f34198",
+      "chunk_id": 0,
+      "operation": "upload",
+      "provider": "discord",
+      "destination_alias": "tams-test-1",
+      "transport_path": "relay",
+      "attempt_number": 1,
+      "outcome": "ok",
+      "bytes_transferred": 65536,
+      "operation_id": "op-2e322d9b907240bbb692369286c70acc",
+      "status_code": 200,
+      "retry_reason": null,
+      "cooldown_reason": null,
+      "retry_after_s": null,
+      "queue_wait_ms": 0.0,
+      "client_duration_ms": 1198.054,
+      "relay_duration_ms": 555.0,
+      "upstream_duration_ms": 555.0,
+      "relay_timing_available": true,
+      "missing_measurements": [],
+      "recorded_at": "2026-12-27T10:44:06.266606Z"
+    },
+    {
+      "trace_id": "tr-cbef6f7e144f42c1",
+      "attempt_id": "att-5ac224bc52bf",
+      "transfer_id": "tx-live-d2f34198",
+      "chunk_id": 0,
+      "operation": "upload",
+      "provider": "telegram",
+      "destination_alias": "tams-test-1",
+      "transport_path": "relay",
+      "attempt_number": 1,
+      "outcome": "ok",
+      "bytes_transferred": 65536,
+      "operation_id": "op-3de1af14442bdfc714a26befd8cf56b2",
+      "status_code": 200,
+      "retry_reason": null,
+      "cooldown_reason": null,
+      "retry_after_s": null,
+      "queue_wait_ms": 0.0,
+      "client_duration_ms": 1497.298,
+      "relay_duration_ms": 730.0,
+      "upstream_duration_ms": 730.0,
+      "relay_timing_available": true,
+      "missing_measurements": [],
+      "recorded_at": "2026-12-27T10:44:09.033905Z"
+    },
+    {
+      "trace_id": "tr-d3ee49ebb90c4c11",
+      "attempt_id": "att-a2f02ec0ce92",
+      "transfer_id": "tx-live-d2f34198",
+      "chunk_id": 0,
+      "operation": "upload",
+      "provider": "r2",
+      "destination_alias": "tams-r2-1",
+      "transport_path": "relay",
+      "attempt_number": 1,
+      "outcome": "ok",
+      "bytes_transferred": 65536,
+      "operation_id": "op-4b125b6f4e874f31a7b0846630ff75eb",
+      "status_code": 200,
+      "retry_reason": null,
+      "cooldown_reason": null,
+      "retry_after_s": null,
+      "queue_wait_ms": 0.0,
+      "client_duration_ms": 1932.414,
+      "relay_duration_ms": 1263.0,
+      "upstream_duration_ms": 1263.0,
+      "relay_timing_available": true,
+      "missing_measurements": [],
+      "recorded_at": "2026-12-27T10:44:12.721599Z"
+    }
+  ],
+  "status": "COMPLETED"
+}

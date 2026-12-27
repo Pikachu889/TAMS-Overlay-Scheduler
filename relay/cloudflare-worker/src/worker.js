@@ -24,6 +24,41 @@ const PROVIDER_LIMITS = {
 // Rate Limiting Rules for global enforcement across edge PoPs).
 const ipHits = new Map();
 
+// Best-effort per-isolate idempotency receipt cache + singleflight coordinator.
+// NOTE: Only R2 uploads (checked via env.TAMS_BUCKET.head()) survive Worker isolate restarts.
+const MAX_OP_RECEIPTS = 2000;
+const opReceipts = new Map();
+const inFlightOps = new Map();
+
+function rememberOpReceipt(opId, entry) {
+  if (!opId) return;
+  opReceipts.set(opId, entry);
+  if (opReceipts.size > MAX_OP_RECEIPTS) {
+    const oldest = opReceipts.keys().next().value;
+    if (oldest !== undefined) opReceipts.delete(oldest);
+  }
+}
+
+function timingHeaders(ctx, relayMs, upstreamMs, replayed = false) {
+  const h = {};
+  if (ctx.traceId) h["X-TAMS-Trace-Id"] = ctx.traceId;
+  if (ctx.attemptId) h["X-TAMS-Attempt-Id"] = ctx.attemptId;
+  if (relayMs != null) h["X-TAMS-Relay-Duration-Ms"] = relayMs.toFixed(3);
+  if (upstreamMs != null) h["X-TAMS-Upstream-Duration-Ms"] = upstreamMs.toFixed(3);
+  if (replayed) h["X-TAMS-Replay"] = "1";
+  return h;
+}
+
+function opFingerprintMatches(stored, fp) {
+  return (
+    stored.provider === fp.provider &&
+    stored.alias === fp.alias &&
+    stored.chunkId === fp.chunkId &&
+    stored.sizeBytes === fp.sizeBytes &&
+    stored.digest === fp.digest
+  );
+}
+
 function checkRateLimit(ip, rpm) {
   if (!rpm || rpm <= 0) return { allowed: true, retryAfter: 0 };
   const now = Date.now();
@@ -180,12 +215,14 @@ function extractDiscordRateLimit(resp) {
   return rl;
 }
 
-async function handleUpload(req, env, maxGlobal) {
+async function handleUpload(req, env, maxGlobal, ctx) {
   const provider = (req.headers.get("x-tams-provider") || "").trim().toLowerCase();
   const alias = (req.headers.get("x-tams-alias") || "").trim();
   const chunkId = Number.parseInt(req.headers.get("x-tams-chunk-id") || "0", 10);
   const transferId = (req.headers.get("x-tams-transfer-id") || "").trim();
   const filename = safeSegment(req.headers.get("x-tams-filename") || `chunk_${chunkId}.bin`, `chunk_${chunkId}.bin`);
+  const operationId = (req.headers.get("x-tams-operation-id") || "").trim().slice(0, 120);
+  const expectedSha = (req.headers.get("x-tams-content-sha256") || "").trim().toLowerCase();
 
   if (!provider || !alias || Number.isNaN(chunkId)) {
     return jsonResp(400, { ok: false, error: "Missing or invalid X-TAMS-* upload headers." });
@@ -201,100 +238,242 @@ async function handleUpload(req, env, maxGlobal) {
     return jsonResp(413, { ok: false, code: "payload_too_large", error: `Payload exceeds ${maxBytes} B limit.` });
   }
   const digest = await sha256Hex(data);
+  if (expectedSha && expectedSha !== digest) {
+    const relayMs = performance.now() - ctx.startMs;
+    return jsonResp(
+      400,
+      { ok: false, code: "checksum_mismatch", error: "Uploaded bytes did not match X-TAMS-Content-Sha256." },
+      timingHeaders(ctx, relayMs, null, false)
+    );
+  }
+
+  const fp = { provider, alias, chunkId, sizeBytes: data.byteLength, digest };
+
+  if (operationId) {
+    const existing = opReceipts.get(operationId);
+    if (existing) {
+      if (!opFingerprintMatches(existing, fp)) {
+        const relayMs = performance.now() - ctx.startMs;
+        return jsonResp(
+          409,
+          { ok: false, code: "conflict", error: "operation_id is already bound to a different destination, chunk, size, or digest.", timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: null } },
+          timingHeaders(ctx, relayMs, null, false)
+        );
+      }
+      if (existing.remoteRef) {
+        const relayMs = performance.now() - ctx.startMs;
+        return jsonResp(
+          200,
+          { ok: true, replayed: true, operation_id: operationId, remote_ref: existing.remoteRef, timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: null } },
+          timingHeaders(ctx, relayMs, null, true)
+        );
+      }
+    }
+    const inflight = inFlightOps.get(operationId);
+    if (inflight) {
+      if (!opFingerprintMatches(inflight.fp, fp)) {
+        const relayMs = performance.now() - ctx.startMs;
+        return jsonResp(
+          409,
+          { ok: false, code: "conflict", error: "operation_id is already bound to a different in-flight request." },
+          timingHeaders(ctx, relayMs, null, false)
+        );
+      }
+      const shared = await inflight.promise;
+      const relayMs = performance.now() - ctx.startMs;
+      if (shared.ok) {
+        return jsonResp(
+          200,
+          { ok: true, replayed: true, operation_id: operationId, remote_ref: shared.remoteRef, timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: null } },
+          timingHeaders(ctx, relayMs, null, true)
+        );
+      }
+      return jsonResp(shared.status || 502, shared.body, timingHeaders(ctx, relayMs, null, false));
+    }
+  }
+
+  let resolveInFlight;
+  if (operationId) {
+    const p = new Promise((res) => { resolveInFlight = res; });
+    inFlightOps.set(operationId, { fp, promise: p });
+  }
+
+  const finishOp = (outcome) => {
+    if (operationId) {
+      inFlightOps.delete(operationId);
+      if (resolveInFlight) resolveInFlight(outcome);
+    }
+  };
 
   if (provider === "r2") {
-    if (!env.TAMS_BUCKET) return jsonResp(404, { ok: false, code: "not_found", error: "R2 binding not configured." });
+    if (!env.TAMS_BUCKET) {
+      finishOp({ ok: false, status: 404, body: { ok: false, code: "not_found", error: "R2 binding not configured." } });
+      return jsonResp(404, { ok: false, code: "not_found", error: "R2 binding not configured." });
+    }
     const key = buildR2Key(transferId, chunkId);
+    const upStart = performance.now();
+    if (operationId && typeof env.TAMS_BUCKET.head === "function") {
+      const head = await env.TAMS_BUCKET.head(key);
+      if (head && head.customMetadata && head.customMetadata.operation_id) {
+        const metaSha = String(head.customMetadata.sha256 || "").toLowerCase();
+        const metaOp = String(head.customMetadata.operation_id || "");
+        if (metaOp === operationId) {
+          if (metaSha === digest && Number(head.size) === data.byteLength) {
+            const upMs = performance.now() - upStart;
+            const relayMs = performance.now() - ctx.startMs;
+            const ref = { provider: "r2", destination_alias: alias, remote_id: key, size_bytes: data.byteLength, checksum_sha256: digest, metadata: { operation_id: operationId } };
+            rememberOpReceipt(operationId, { ...fp, remoteRef: ref });
+            finishOp({ ok: true, remoteRef: ref });
+            return jsonResp(
+              200,
+              { ok: true, replayed: true, operation_id: operationId, remote_ref: ref, timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: Number(upMs.toFixed(3)) } },
+              timingHeaders(ctx, relayMs, upMs, true)
+            );
+          }
+          const upMs = performance.now() - upStart;
+          const relayMs = performance.now() - ctx.startMs;
+          const conflictBody = { ok: false, code: "conflict", error: "R2 object metadata conflicts with operation_id." };
+          finishOp({ ok: false, status: 409, body: conflictBody });
+          return jsonResp(409, conflictBody, timingHeaders(ctx, relayMs, upMs, false));
+        }
+      }
+    }
+    const customMetadata = { sha256: digest, chunk_id: String(chunkId) };
+    if (operationId) customMetadata.operation_id = operationId;
     await env.TAMS_BUCKET.put(key, data, {
       httpMetadata: { contentType: "application/octet-stream" },
-      customMetadata: { sha256: digest, chunk_id: String(chunkId) },
+      customMetadata,
     });
-    return jsonResp(200, {
-      ok: true,
-      remote_ref: {
-        provider: "r2",
-        destination_alias: alias,
-        remote_id: key,
-        size_bytes: data.byteLength,
-        checksum_sha256: digest,
+    const upMs = performance.now() - upStart;
+    const relayMs = performance.now() - ctx.startMs;
+    const ref = {
+      provider: "r2",
+      destination_alias: alias,
+      remote_id: key,
+      size_bytes: data.byteLength,
+      checksum_sha256: digest,
+      ...(operationId ? { metadata: { operation_id: operationId } } : {}),
+    };
+    rememberOpReceipt(operationId, { ...fp, remoteRef: ref });
+    finishOp({ ok: true, remoteRef: ref });
+    return jsonResp(
+      200,
+      {
+        ok: true,
+        replayed: false,
+        operation_id: operationId || undefined,
+        remote_ref: ref,
+        timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: Number(upMs.toFixed(3)) },
       },
-    });
+      timingHeaders(ctx, relayMs, upMs, false)
+    );
   }
 
   if (provider === "discord") {
     const webhook = getDiscordWebhooks(env).get(alias);
-    if (!webhook) return jsonResp(404, { ok: false, code: "not_found", error: `Unknown destination discord:${alias}.` });
+    if (!webhook) {
+      finishOp({ ok: false, status: 404, body: { ok: false, code: "not_found", error: `Unknown destination discord:${alias}.` } });
+      return jsonResp(404, { ok: false, code: "not_found", error: `Unknown destination discord:${alias}.` });
+    }
     const form = new FormData();
     form.append("payload_json", JSON.stringify({ content: "" }));
     form.append("files[0]", new Blob([data], { type: "application/octet-stream" }), filename);
     const url = webhook.includes("?") ? `${webhook}&wait=true` : `${webhook}?wait=true`;
+    const upStart = performance.now();
     const up = await fetch(url, { method: "POST", body: form });
+    const upMs = performance.now() - upStart;
     const rl = extractDiscordRateLimit(up);
     if (!up.ok) {
       if (up.status === 429) {
         const body = await up.json().catch(() => ({}));
         if (body && body.retry_after != null) rl.retry_after = Number(body.retry_after);
       }
-      return jsonResp(
-        up.status,
-        { ok: false, code: up.status === 429 ? "rate_limited" : "server_error", error: `Discord upload returned HTTP ${up.status}.`, rate_limit: rl },
-        rateLimitHeaders(rl)
-      );
+      const relayMs = performance.now() - ctx.startMs;
+      const errBody = { ok: false, code: up.status === 429 ? "rate_limited" : "server_error", error: `Discord upload returned HTTP ${up.status}.`, rate_limit: rl, timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: Number(upMs.toFixed(3)) } };
+      finishOp({ ok: false, status: up.status, body: errBody });
+      return jsonResp(up.status, errBody, { ...rateLimitHeaders(rl), ...timingHeaders(ctx, relayMs, upMs, false) });
     }
     const msg = await up.json();
     const att = Array.isArray(msg.attachments) ? msg.attachments[0] : null;
+    const refMeta = {};
+    if (att && att.id) refMeta.attachment_id = String(att.id);
+    if (operationId) refMeta.operation_id = operationId;
+    const ref = {
+      provider: "discord",
+      destination_alias: alias,
+      remote_id: String(msg.id),
+      container_id: msg.channel_id ? String(msg.channel_id) : undefined,
+      size_bytes: data.byteLength,
+      checksum_sha256: digest,
+      metadata: refMeta,
+    };
+    const relayMs = performance.now() - ctx.startMs;
+    rememberOpReceipt(operationId, { ...fp, remoteRef: ref });
+    finishOp({ ok: true, remoteRef: ref });
     return jsonResp(
       200,
       {
         ok: true,
-        remote_ref: {
-          provider: "discord",
-          destination_alias: alias,
-          remote_id: String(msg.id),
-          container_id: msg.channel_id ? String(msg.channel_id) : undefined,
-          size_bytes: data.byteLength,
-          checksum_sha256: digest,
-          metadata: att && att.id ? { attachment_id: String(att.id) } : {},
-        },
+        replayed: false,
+        operation_id: operationId || undefined,
+        remote_ref: ref,
         rate_limit: rl,
+        timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: Number(upMs.toFixed(3)) },
       },
-      rateLimitHeaders(rl)
+      { ...rateLimitHeaders(rl), ...timingHeaders(ctx, relayMs, upMs, false) }
     );
   }
 
   if (provider === "telegram") {
     const tg = getTelegramConfig(env);
     const chatId = tg.chats.get(alias);
-    if (!tg.token || !chatId) return jsonResp(404, { ok: false, code: "not_found", error: `Unknown destination telegram:${alias}.` });
+    if (!tg.token || !chatId) {
+      finishOp({ ok: false, status: 404, body: { ok: false, code: "not_found", error: `Unknown destination telegram:${alias}.` } });
+      return jsonResp(404, { ok: false, code: "not_found", error: `Unknown destination telegram:${alias}.` });
+    }
     const form = new FormData();
     form.append("chat_id", chatId);
     form.append("document", new Blob([data], { type: "application/octet-stream" }), filename);
+    const upStart = performance.now();
     const up = await fetch(`https://api.telegram.org/bot${tg.token}/sendDocument`, { method: "POST", body: form });
+    const upMs = performance.now() - upStart;
     const body = await up.json().catch(() => ({}));
     if (!up.ok || !body.ok) {
       const retryAfter = body && body.parameters && body.parameters.retry_after ? Number(body.parameters.retry_after) : undefined;
       const rl = retryAfter ? { scope: "per_destination", retry_after: retryAfter } : undefined;
-      return jsonResp(
-        up.status === 429 ? 429 : up.status || 502,
-        { ok: false, code: up.status === 429 ? "rate_limited" : "server_error", error: `Telegram upload returned HTTP ${up.status}.`, rate_limit: rl },
-        rateLimitHeaders(rl)
-      );
+      const relayMs = performance.now() - ctx.startMs;
+      const errBody = { ok: false, code: up.status === 429 ? "rate_limited" : "server_error", error: `Telegram upload returned HTTP ${up.status}.`, rate_limit: rl, timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: Number(upMs.toFixed(3)) } };
+      finishOp({ ok: false, status: up.status === 429 ? 429 : up.status || 502, body: errBody });
+      return jsonResp(up.status === 429 ? 429 : up.status || 502, errBody, { ...rateLimitHeaders(rl), ...timingHeaders(ctx, relayMs, upMs, false) });
     }
     const msg = body.result || {};
     const doc = msg.document || {};
-    return jsonResp(200, {
-      ok: true,
-      remote_ref: {
-        provider: "telegram",
-        destination_alias: alias,
-        remote_id: String(doc.file_id || msg.message_id),
-        container_id: msg.message_id ? String(msg.message_id) : undefined,
-        size_bytes: data.byteLength,
-        checksum_sha256: digest,
+    const ref = {
+      provider: "telegram",
+      destination_alias: alias,
+      remote_id: String(doc.file_id || msg.message_id),
+      container_id: msg.message_id ? String(msg.message_id) : undefined,
+      size_bytes: data.byteLength,
+      checksum_sha256: digest,
+      ...(operationId ? { metadata: { operation_id: operationId } } : {}),
+    };
+    const relayMs = performance.now() - ctx.startMs;
+    rememberOpReceipt(operationId, { ...fp, remoteRef: ref });
+    finishOp({ ok: true, remoteRef: ref });
+    return jsonResp(
+      200,
+      {
+        ok: true,
+        replayed: false,
+        operation_id: operationId || undefined,
+        remote_ref: ref,
+        timing: { relay_duration_ms: Number(relayMs.toFixed(3)), upstream_duration_ms: Number(upMs.toFixed(3)) },
       },
-    });
+      timingHeaders(ctx, relayMs, upMs, false)
+    );
   }
 
+  finishOp({ ok: false, status: 404, body: { ok: false, code: "not_found", error: `Unsupported provider: ${provider}.` } });
   return jsonResp(404, { ok: false, code: "not_found", error: `Unsupported provider: ${provider}.` });
 }
 
@@ -491,6 +670,12 @@ export default {
       );
     }
 
+    const ctx = {
+      startMs: performance.now(),
+      traceId: (request.headers.get("x-tams-trace-id") || "").trim().slice(0, 120),
+      attemptId: (request.headers.get("x-tams-attempt-id") || "").trim().slice(0, 120),
+    };
+
     try {
       if (request.method === "GET" && url.pathname === "/v1/destinations") {
         return jsonResp(200, {
@@ -500,12 +685,18 @@ export default {
         });
       }
       if (request.method === "POST" && url.pathname === "/v1/chunks/upload") {
-        return await handleUpload(request, env, maxGlobal);
+        return await handleUpload(request, env, maxGlobal, ctx);
       }
       if (request.method === "POST" && url.pathname === "/v1/chunks/download") {
         const body = await request.json().catch(() => null);
         if (!body || !body.remote_ref) return jsonResp(400, { ok: false, error: "Missing remote_ref." });
-        return await handleDownload(body.remote_ref, env);
+        const upStart = performance.now();
+        const dlResp = await handleDownload(body.remote_ref, env);
+        const upMs = performance.now() - upStart;
+        const relayMs = performance.now() - ctx.startMs;
+        const th = timingHeaders(ctx, relayMs, upMs, false);
+        for (const [k, v] of Object.entries(th)) dlResp.headers.set(k, v);
+        return dlResp;
       }
       if (request.method === "POST" && url.pathname === "/v1/chunks/lookup") {
         const body = await request.json().catch(() => null);

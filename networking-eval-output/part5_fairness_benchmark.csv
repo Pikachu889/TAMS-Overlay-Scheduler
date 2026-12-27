@@ -1,0 +1,7 @@
+mode,scenario,scheduler_mode,total_bytes,total_time_s,aggregate_goodput_mbps,small_file,small_file_first_progress_s,small_file_completion_s
+actual_local_http,small_behind_large,fifo_serial,1703936,1.0493,12.991,small_b,0.9825,1.0493
+actual_local_http,small_behind_large,fair_drr,1703936,1.0673,12.772,small_b,0.2087,0.2979
+actual_local_http,mixed_simultaneous,fifo_serial,2195456,1.3832,12.698,small_c,1.2936,1.3831
+actual_local_http,mixed_simultaneous,fair_drr,2195456,1.3468,13.041,small_c,0.1928,0.5322
+actual_local_http,cooldown_isolation,fifo_serial,786432,0.5265,11.95,file_b,0.3799,0.5265
+actual_local_http,cooldown_isolation,fair_drr,786432,0.521,12.075,file_b,0.16,0.3958

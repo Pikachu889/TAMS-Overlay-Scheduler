@@ -1396,6 +1396,13 @@
                     <option value="15728640">15 MiB (Telegram provisional)</option>
                   </select>
                 </div>
+                <div>
+                  <label for="replicationPolicy">Replication policy</label>
+                  <select id="replicationPolicy">
+                    <option value="default">Standard (single copy)</option>
+                    <option value="provider_diverse">Provider-diverse (2+ distinct providers)</option>
+                  </select>
+                </div>
               </div>
               <p id="destHelpNote" class="studio-caption"></p>
               <div id="destList" class="dest-list" role="group" aria-label="Available transfer destinations"></div>
@@ -3390,6 +3397,7 @@
       updateUploadControls();
       const dests = [...document.querySelectorAll('.destChk:checked')].map(c => c.value);
       const policy = (document.getElementById('policy') || {}).value || 'tams';
+      const replicationPolicy = (document.getElementById('replicationPolicy') || {}).value || 'default';
       const chunkSize = parseInt((document.getElementById('chunkSize') || {}).value || '262144', 10);
       const hasSelected = window._selectedFiles.length > 0;
       const manualPaths = hasSelected ? [] : (document.getElementById('sourcePath').value || '').split(/[;\n]+/).map(s => s.trim()).filter(Boolean);
@@ -3405,6 +3413,7 @@
         destinations: dests,
         chunk_size_bytes: chunkSize,
         policy,
+        replication_policy: replicationPolicy,
         verify_round_trip: verifyRoundTrip,
       };
       if (hasSelected) {
@@ -3500,7 +3509,7 @@
       }
     }
     (function bindTransferPlanInputs() {
-      const ids = ['policy', 'chunkSize', 'verifyRoundTrip'];
+      const ids = ['policy', 'replicationPolicy', 'chunkSize', 'verifyRoundTrip'];
       for (const id of ids) {
         const el = document.getElementById(id);
         if (el) el.addEventListener('change', () => scheduleTransferPlanRefresh(40));
@@ -3720,6 +3729,7 @@
           const options = {
             destinations: payload.destinations,
             policy: payload.policy,
+            replication_policy: payload.replication_policy || (document.getElementById('replicationPolicy') || {}).value || 'default',
             chunk_size_bytes: payload.chunk_size_bytes,
           };
           const paths = getActiveSourcePaths();

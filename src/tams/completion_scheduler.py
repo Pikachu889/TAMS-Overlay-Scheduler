@@ -303,7 +303,8 @@ class CompletionRouteState:
     degraded_since_mono: float | None = None
 
     def supports_size(self, size_bytes: int) -> bool:
-        cap = self.route.adapter.capabilities.max_chunk_bytes
+        caps = getattr(self.route.adapter, "capabilities", None)
+        cap = getattr(caps, "max_chunk_bytes", None) if caps is not None else None
         return cap is None or size_bytes <= cap
 
 
@@ -487,9 +488,12 @@ class CompletionTimePool:
         size_bytes: int,
         *,
         exclude_routes: set[str] | None = None,
+        include_routes: set[str] | None = None,
+        exclude_providers: set[str] | None = None,
     ) -> tuple[CompletionRouteState | None, float, bool]:
         """Select eligible route with lowest predicted completion time E_i."""
         excluded = exclude_routes or set()
+        excl_provs = {p.lower() for p in (exclude_providers or set())}
         async with self._lock:
             now = self._clock()
             capable = [
@@ -498,6 +502,8 @@ class CompletionTimePool:
                 if not s.disabled
                 and s.supports_size(size_bytes)
                 and s.route.route_key not in excluded
+                and (include_routes is None or s.route.route_key in include_routes)
+                and s.route.destination.provider.lower() not in excl_provs
             ]
             if not capable:
                 return None, 0.0, False

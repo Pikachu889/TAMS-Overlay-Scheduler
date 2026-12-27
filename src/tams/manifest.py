@@ -108,6 +108,7 @@ class ChunkRecord:
     state: ChunkState = ChunkState.PENDING
     attempts: int = 0
     remote_refs: list[RemoteObjectRef] = field(default_factory=list)
+    uncertain_uploads: list[dict[str, Any]] = field(default_factory=list)
     updated_at: str = field(default_factory=utc_now_iso)
 
     def __post_init__(self) -> None:
@@ -122,7 +123,7 @@ class ChunkRecord:
         _validate_sha256(self.sha256, f"chunks[{self.chunk_id}].sha256")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "chunk_id": self.chunk_id,
             "offset": self.offset,
             "size_bytes": self.size_bytes,
@@ -132,12 +133,18 @@ class ChunkRecord:
             "remote_refs": [ref.to_dict() for ref in self.remote_refs],
             "updated_at": self.updated_at,
         }
+        if self.uncertain_uploads:
+            out["uncertain_uploads"] = [dict(u) for u in self.uncertain_uploads]
+        return out
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> ChunkRecord:
         refs_raw = raw.get("remote_refs", [])
         if not isinstance(refs_raw, list):
             raise ValueError("ChunkRecord.remote_refs must be a list.")
+        unc_raw = raw.get("uncertain_uploads", [])
+        if not isinstance(unc_raw, list):
+            raise ValueError("ChunkRecord.uncertain_uploads must be a list.")
         return cls(
             chunk_id=int(raw["chunk_id"]),
             offset=int(raw["offset"]),
@@ -146,6 +153,7 @@ class ChunkRecord:
             state=ChunkState(str(raw.get("state", ChunkState.PENDING))),
             attempts=int(raw.get("attempts", 0)),
             remote_refs=[RemoteObjectRef.from_dict(r) for r in refs_raw],
+            uncertain_uploads=[dict(u) for u in unc_raw if isinstance(u, dict)],
             updated_at=str(raw.get("updated_at", utc_now_iso())),
         )
 

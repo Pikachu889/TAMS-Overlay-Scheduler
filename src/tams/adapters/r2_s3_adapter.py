@@ -77,6 +77,7 @@ def _sign_s3_request(
     secret_access_key: str,
     region: str = "auto",
     content_type: str | None = None,
+    extra_headers: dict[str, str] | None = None,
     now_dt: datetime | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Build URL and AWS SigV4 headers for an S3-compatible path-style request."""
@@ -100,6 +101,10 @@ def _sign_s3_request(
     }
     if content_type is not None:
         headers_to_sign["content-type"] = content_type
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if v is not None and str(v).strip():
+                headers_to_sign[str(k).strip().lower()] = str(v).strip()
 
     sorted_hdrs = sorted(headers_to_sign.items())
     canonical_headers = "".join(f"{k}:{v}\n" for k, v in sorted_hdrs)
@@ -131,6 +136,10 @@ def _sign_s3_request(
     }
     if content_type is not None:
         out_headers["Content-Type"] = content_type
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if v is not None and str(v).strip():
+                out_headers[str(k).strip().lower()] = str(v).strip()
     return full_url, out_headers
 
 
@@ -246,8 +255,14 @@ class CloudflareR2Adapter:
         dispatch_ts: float,
         start_mono: float,
         exc: httpx.HTTPError,
+        *,
+        operation_id: str | None = None,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> ProviderResult[Any]:
         code = ProviderErrorCode.TIMEOUT if isinstance(exc, httpx.TimeoutException) else ProviderErrorCode.NETWORK_ERROR
+        is_connect_fail = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+        uncertain = bool(op == ProviderOperation.UPLOAD and not is_connect_fail)
         return ProviderResult(
             operation=op,
             destination=dest,
@@ -256,6 +271,10 @@ class CloudflareR2Adapter:
             complete_ts=time.time(),
             latency_ms=(time.perf_counter() - start_mono) * 1000.0,
             error=ProviderError(code, f"R2 transport error: {type(exc).__name__}", retryable=True),
+            operation_id=operation_id,
+            uncertain=uncertain,
+            trace_id=trace_id,
+            attempt_id=attempt_id,
         )
 
     async def upload(
@@ -266,12 +285,18 @@ class CloudflareR2Adapter:
         *,
         filename: str | None = None,
         transfer_id: str | None = None,
+        operation_id: str | None = None,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> ProviderResult[RemoteObjectRef]:
         client = self._require_client()
         name = filename or f"chunk_{chunk_id:08d}.bin"
         safe_tid = _sanitize_key_segment(transfer_id) if transfer_id else ""
         key = self._object_key(destination.alias, name, transfer_id=safe_tid or None)
         chunk_sha = _sha256_hex(data)
+        extra_meta: dict[str, str] = {"x-amz-meta-sha256": chunk_sha}
+        if operation_id:
+            extra_meta["x-amz-meta-operation-id"] = str(operation_id).strip()
         url, headers = _sign_s3_request(
             method="PUT",
             endpoint_url=self._endpoint_url,
@@ -283,13 +308,17 @@ class CloudflareR2Adapter:
             secret_access_key=self._secret_access_key,
             region=self._region,
             content_type="application/octet-stream",
+            extra_headers=extra_meta,
         )
         dispatch_ts = time.time()
         start_mono = time.perf_counter()
         try:
             resp = await client.put(url, content=data, headers=headers)
         except httpx.HTTPError as exc:
-            return self._network_err(ProviderOperation.UPLOAD, destination, dispatch_ts, start_mono, exc)
+            return self._network_err(
+                ProviderOperation.UPLOAD, destination, dispatch_ts, start_mono, exc,
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
         complete_ts = time.time()
         latency_ms = (time.perf_counter() - start_mono) * 1000.0
         rl = _parse_rl(resp.headers, resp.status_code)
@@ -298,7 +327,13 @@ class CloudflareR2Adapter:
                 ProviderOperation.UPLOAD, destination, False, dispatch_ts, complete_ts, latency_ms,
                 bytes_transferred=len(data), status_code=resp.status_code, rate_limit=rl,
                 error=_error_from_s3(resp.status_code, rl),
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
             )
+        meta: dict[str, str] = {}
+        if safe_tid:
+            meta["transfer_id"] = safe_tid
+        if operation_id:
+            meta["operation_id"] = str(operation_id).strip()
         ref = RemoteObjectRef(
             provider="r2",
             destination_alias=destination.alias,
@@ -306,11 +341,111 @@ class CloudflareR2Adapter:
             size_bytes=len(data),
             checksum_sha256=chunk_sha,
             container_id=self._bucket,
-            metadata={"transfer_id": safe_tid} if safe_tid else {},
+            metadata=meta,
         )
         return ProviderResult(
             ProviderOperation.UPLOAD, destination, True, dispatch_ts, complete_ts, latency_ms,
             value=ref, bytes_transferred=len(data), status_code=resp.status_code, rate_limit=rl,
+            operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+        )
+
+    async def reconcile_upload(
+        self,
+        destination: DestinationRef,
+        chunk_id: int,
+        *,
+        size_bytes: int,
+        sha256: str,
+        transfer_id: str | None = None,
+        operation_id: str | None = None,
+        filename: str | None = None,
+        trace_id: str | None = None,
+        attempt_id: str | None = None,
+    ) -> ProviderResult[RemoteObjectRef]:
+        """Reconcile an uncertain upload via signed HEAD on the deterministic key."""
+        client = self._require_client()
+        name = filename or f"chunk_{chunk_id:08d}.bin"
+        safe_tid = _sanitize_key_segment(transfer_id) if transfer_id else ""
+        if not safe_tid:
+            now = time.time()
+            return ProviderResult(
+                ProviderOperation.LOOKUP, destination, False, now, now, 0.0,
+                error=ProviderError(ProviderErrorCode.NOT_FOUND, "Cannot reconcile R2 key without transfer_id.", False),
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
+        key = self._object_key(destination.alias, name, transfer_id=safe_tid)
+        url, headers = _sign_s3_request(
+            method="HEAD",
+            endpoint_url=self._endpoint_url,
+            bucket=self._bucket,
+            object_key=key,
+            query=None,
+            payload=b"",
+            access_key_id=self._access_key_id,
+            secret_access_key=self._secret_access_key,
+            region=self._region,
+        )
+        dispatch_ts = time.time()
+        start_mono = time.perf_counter()
+        try:
+            resp = await client.head(url, headers=headers)
+        except httpx.HTTPError as exc:
+            return self._network_err(
+                ProviderOperation.LOOKUP, destination, dispatch_ts, start_mono, exc,
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
+        complete_ts = time.time()
+        latency_ms = (time.perf_counter() - start_mono) * 1000.0
+        rl = _parse_rl(resp.headers, resp.status_code)
+        if not (200 <= resp.status_code < 300):
+            return ProviderResult(
+                ProviderOperation.LOOKUP, destination, False, dispatch_ts, complete_ts, latency_ms,
+                status_code=resp.status_code, rate_limit=rl, error=_error_from_s3(resp.status_code, rl),
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
+        cl = resp.headers.get("Content-Length")
+        remote_size = int(cl) if cl and cl.isdigit() else None
+        remote_sha = (resp.headers.get("x-amz-meta-sha256") or "").strip().lower()
+        remote_op = (resp.headers.get("x-amz-meta-operation-id") or "").strip()
+        expected_sha = (sha256 or "").strip().lower()
+        if remote_op and operation_id and remote_op == operation_id:
+            if (remote_size is not None and remote_size != size_bytes) or (remote_sha and expected_sha and remote_sha != expected_sha):
+                return ProviderResult(
+                    ProviderOperation.LOOKUP, destination, False, dispatch_ts, complete_ts, latency_ms,
+                    status_code=409, rate_limit=rl,
+                    error=ProviderError(ProviderErrorCode.CONFLICT, "R2 object metadata conflicts with operation_id.", False, 409),
+                    operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+                )
+        if remote_size is not None and remote_size != size_bytes:
+            return ProviderResult(
+                ProviderOperation.LOOKUP, destination, False, dispatch_ts, complete_ts, latency_ms,
+                status_code=409, rate_limit=rl,
+                error=ProviderError(ProviderErrorCode.CONFLICT, "R2 object size does not match expected chunk.", False, 409),
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
+        if remote_sha and expected_sha and remote_sha != expected_sha:
+            return ProviderResult(
+                ProviderOperation.LOOKUP, destination, False, dispatch_ts, complete_ts, latency_ms,
+                status_code=409, rate_limit=rl,
+                error=ProviderError(ProviderErrorCode.CONFLICT, "R2 object digest does not match expected chunk.", False, 409),
+                operation_id=operation_id, trace_id=trace_id, attempt_id=attempt_id,
+            )
+        meta = {"transfer_id": safe_tid}
+        if remote_op or operation_id:
+            meta["operation_id"] = remote_op or str(operation_id)
+        return ProviderResult(
+            ProviderOperation.LOOKUP, destination, True, dispatch_ts, complete_ts, latency_ms,
+            value=RemoteObjectRef(
+                provider="r2",
+                destination_alias=destination.alias,
+                remote_id=key,
+                size_bytes=remote_size if remote_size is not None else size_bytes,
+                checksum_sha256=remote_sha or expected_sha or None,
+                container_id=self._bucket,
+                metadata=meta,
+            ),
+            status_code=resp.status_code, rate_limit=rl,
+            operation_id=operation_id, replayed=True, trace_id=trace_id, attempt_id=attempt_id,
         )
 
     async def lookup(self, destination: DestinationRef, remote_id: str) -> ProviderResult[RemoteObjectRef]:

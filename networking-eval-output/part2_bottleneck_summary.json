@@ -1,0 +1,867 @@
+{
+  "schema_version": "1.0",
+  "base_seed": 7200,
+  "repeats_per_scenario": 10,
+  "live_wan_status": "UNRUN / PENDING AUTHORIZATION",
+  "simulated": [
+    {
+      "mode": "simulated",
+      "scenario_id": "independent_routes",
+      "title": "Independent routes (no shared bottleneck)",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.153957,
+        "std": 0.0,
+        "min": 1.153957,
+        "max": 1.153957,
+        "p50": 1.153957,
+        "p95": 1.153957,
+        "ci95_low": 1.153957,
+        "ci95_high": 1.153957,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 43.6166,
+        "std": 0.0,
+        "min": 43.6166,
+        "max": 43.6166,
+        "p50": 43.6166,
+        "p95": 43.6166,
+        "ci95_low": 43.6166,
+        "ci95_high": 43.6166,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": null,
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "independent_routes",
+      "title": "Independent routes (no shared bottleneck)",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 0.934277,
+        "std": 0.0,
+        "min": 0.934277,
+        "max": 0.934277,
+        "p50": 0.934277,
+        "p95": 0.934277,
+        "ci95_low": 0.934277,
+        "ci95_high": 0.934277,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 53.8723,
+        "std": 0.0,
+        "min": 53.8723,
+        "max": 53.8723,
+        "p50": 53.8723,
+        "p95": 53.8723,
+        "ci95_low": 53.8723,
+        "ci95_high": 53.8723,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": null,
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 4194304,
+        "discord:tams-test-1": 1310720,
+        "discord:tams-test-2": 786432
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "shared_client_uplink",
+      "title": "Shared client uplink (4.0 MB/s cap)",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.648245,
+        "std": 0.0,
+        "min": 1.648245,
+        "max": 1.648245,
+        "p50": 1.648245,
+        "p95": 1.648245,
+        "ci95_low": 1.648245,
+        "ci95_high": 1.648245,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 30.5365,
+        "std": 0.0,
+        "min": 30.5365,
+        "max": 30.5365,
+        "p50": 30.5365,
+        "p95": 30.5365,
+        "ci95_low": 30.5365,
+        "ci95_high": 30.5365,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": null,
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "shared_client_uplink",
+      "title": "Shared client uplink (4.0 MB/s cap)",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.596096,
+        "std": 0.0,
+        "min": 1.596096,
+        "max": 1.596096,
+        "p50": 1.596096,
+        "p95": 1.596096,
+        "ci95_low": 1.596096,
+        "ci95_high": 1.596096,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 31.5342,
+        "std": 0.0,
+        "min": 31.5342,
+        "max": 31.5342,
+        "p50": 31.5342,
+        "p95": 31.5342,
+        "ci95_low": 31.5342,
+        "ci95_high": 31.5342,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": null,
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 4456448,
+        "discord:tams-test-1": 1310720,
+        "discord:tams-test-2": 524288
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "shared_relay",
+      "title": "Shared relay (4.0 MB/s cap)",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.648245,
+        "std": 0.0,
+        "min": 1.648245,
+        "max": 1.648245,
+        "p50": 1.648245,
+        "p95": 1.648245,
+        "ci95_low": 1.648245,
+        "ci95_high": 1.648245,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 30.5365,
+        "std": 0.0,
+        "min": 30.5365,
+        "max": 30.5365,
+        "p50": 30.5365,
+        "p95": 30.5365,
+        "ci95_low": 30.5365,
+        "ci95_high": 30.5365,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": null,
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "shared_relay",
+      "title": "Shared relay (4.0 MB/s cap)",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.596096,
+        "std": 0.0,
+        "min": 1.596096,
+        "max": 1.596096,
+        "p50": 1.596096,
+        "p95": 1.596096,
+        "ci95_low": 1.596096,
+        "ci95_high": 1.596096,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 31.5342,
+        "std": 0.0,
+        "min": 31.5342,
+        "max": 31.5342,
+        "p50": 31.5342,
+        "p95": 31.5342,
+        "ci95_low": 31.5342,
+        "ci95_high": 31.5342,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": null,
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 4456448,
+        "discord:tams-test-1": 1310720,
+        "discord:tams-test-2": 524288
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "relay_slowdown",
+      "title": "Relay slowdown [0.6s, 2.0s]",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 2.841138,
+        "std": 0.0,
+        "min": 2.841138,
+        "max": 2.841138,
+        "p50": 2.841138,
+        "p95": 2.841138,
+        "ci95_low": 2.841138,
+        "ci95_high": 2.841138,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 17.7153,
+        "std": 0.0,
+        "min": 17.7153,
+        "max": 17.7153,
+        "p50": 17.7153,
+        "p95": 17.7153,
+        "ci95_low": 17.7153,
+        "ci95_high": 17.7153,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 0.81216,
+        "std": 0.0,
+        "min": 0.81216,
+        "max": 0.81216,
+        "p50": 0.81216,
+        "p95": 0.81216,
+        "ci95_low": 0.81216,
+        "ci95_high": 0.81216,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "relay_slowdown",
+      "title": "Relay slowdown [0.6s, 2.0s]",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 2.792864,
+        "std": 0.0,
+        "min": 2.792864,
+        "max": 2.792864,
+        "p50": 2.792864,
+        "p95": 2.792864,
+        "ci95_low": 2.792864,
+        "ci95_high": 2.792864,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 18.0215,
+        "std": 0.0,
+        "min": 18.0215,
+        "max": 18.0215,
+        "p50": 18.0215,
+        "p95": 18.0215,
+        "ci95_low": 18.0215,
+        "ci95_high": 18.0215,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 0.81216,
+        "std": 0.0,
+        "min": 0.81216,
+        "max": 0.81216,
+        "p50": 0.81216,
+        "p95": 0.81216,
+        "ci95_low": 0.81216,
+        "ci95_high": 0.81216,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 4194304,
+        "discord:tams-test-1": 1048576,
+        "discord:tams-test-2": 1048576
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "single_upstream_outage",
+      "title": "Single upstream outage via relay",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 3.304389,
+        "std": 0.0,
+        "min": 3.304389,
+        "max": 3.304389,
+        "p50": 3.304389,
+        "p95": 3.304389,
+        "ci95_low": 3.304389,
+        "ci95_high": 3.304389,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 15.2318,
+        "std": 0.0,
+        "min": 15.2318,
+        "max": 15.2318,
+        "p50": 15.2318,
+        "p95": 15.2318,
+        "ci95_low": 15.2318,
+        "ci95_high": 15.2318,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 19.0,
+        "std": 0.0,
+        "min": 19.0,
+        "max": 19.0,
+        "p50": 19.0,
+        "p95": 19.0,
+        "ci95_low": 19.0,
+        "ci95_high": 19.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 0.631824,
+        "std": 0.0,
+        "min": 0.631824,
+        "max": 0.631824,
+        "p50": 0.631824,
+        "p95": 0.631824,
+        "ci95_low": 0.631824,
+        "ci95_high": 0.631824,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "single_upstream_outage",
+      "title": "Single upstream outage via relay",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.6564,
+        "std": 0.0,
+        "min": 1.6564,
+        "max": 1.6564,
+        "p50": 1.6564,
+        "p95": 1.6564,
+        "ci95_low": 1.6564,
+        "ci95_high": 1.6564,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 30.3862,
+        "std": 0.0,
+        "min": 30.3862,
+        "max": 30.3862,
+        "p50": 30.3862,
+        "p95": 30.3862,
+        "ci95_low": 30.3862,
+        "ci95_high": 30.3862,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 1.0,
+        "std": 0.0,
+        "min": 1.0,
+        "max": 1.0,
+        "p50": 1.0,
+        "p95": 1.0,
+        "ci95_low": 1.0,
+        "ci95_high": 1.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 0.688128,
+        "std": 0.0,
+        "min": 0.688128,
+        "max": 0.688128,
+        "p50": 0.688128,
+        "p95": 0.688128,
+        "ci95_low": 0.688128,
+        "ci95_high": 0.688128,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 4980736,
+        "discord:tams-test-1": 262144,
+        "discord:tams-test-2": 1048576
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "complete_relay_outage_all_relayed",
+      "title": "Complete relay outage (all relayed)",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 3.084368,
+        "std": 0.0,
+        "min": 3.084368,
+        "max": 3.084368,
+        "p50": 3.084368,
+        "p95": 3.084368,
+        "ci95_low": 3.084368,
+        "ci95_high": 3.084368,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 16.3183,
+        "std": 0.0,
+        "min": 16.3183,
+        "max": 16.3183,
+        "p50": 16.3183,
+        "p95": 16.3183,
+        "ci95_low": 16.3183,
+        "ci95_high": 16.3183,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 18.0,
+        "std": 0.0,
+        "min": 18.0,
+        "max": 18.0,
+        "p50": 18.0,
+        "p95": 18.0,
+        "ci95_low": 18.0,
+        "ci95_high": 18.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 2.042896,
+        "std": 0.0,
+        "min": 2.042896,
+        "max": 2.042896,
+        "p50": 2.042896,
+        "p95": 2.042896,
+        "ci95_low": 2.042896,
+        "ci95_high": 2.042896,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": true,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "complete_relay_outage_all_relayed",
+      "title": "Complete relay outage (all relayed)",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 3.877653,
+        "std": 0.0,
+        "min": 3.877653,
+        "max": 3.877653,
+        "p50": 3.877653,
+        "p95": 3.877653,
+        "ci95_low": 3.877653,
+        "ci95_high": 3.877653,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 12.9799,
+        "std": 0.0,
+        "min": 12.9799,
+        "max": 12.9799,
+        "p50": 12.9799,
+        "p95": 12.9799,
+        "ci95_low": 12.9799,
+        "ci95_high": 12.9799,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 11.0,
+        "std": 0.0,
+        "min": 11.0,
+        "max": 11.0,
+        "p50": 11.0,
+        "p95": 11.0,
+        "ci95_low": 11.0,
+        "ci95_high": 11.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 2.442896,
+        "std": 0.0,
+        "min": 2.442896,
+        "max": 2.442896,
+        "p50": 2.442896,
+        "p95": 2.442896,
+        "ci95_low": 2.442896,
+        "ci95_high": 2.442896,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": true,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2621440,
+        "discord:tams-test-1": 2621440,
+        "discord:tams-test-2": 1048576
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "complete_relay_outage_with_direct_fallback",
+      "title": "Complete relay outage + direct R2 fallback",
+      "policy": "rr",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 2.579648,
+        "std": 0.0,
+        "min": 2.579648,
+        "max": 2.579648,
+        "p50": 2.579648,
+        "p95": 2.579648,
+        "ci95_low": 2.579648,
+        "ci95_high": 2.579648,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 19.5111,
+        "std": 0.0,
+        "min": 19.5111,
+        "max": 19.5111,
+        "p50": 19.5111,
+        "p95": 19.5111,
+        "ci95_low": 19.5111,
+        "ci95_high": 19.5111,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 18.0,
+        "std": 0.0,
+        "min": 18.0,
+        "max": 18.0,
+        "p50": 18.0,
+        "p95": 18.0,
+        "ci95_low": 18.0,
+        "ci95_high": 18.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 2.02536,
+        "std": 0.0,
+        "min": 2.02536,
+        "max": 2.02536,
+        "p50": 2.02536,
+        "p95": 2.02536,
+        "ci95_low": 2.02536,
+        "ci95_high": 2.02536,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 2097152,
+        "discord:tams-test-2": 2097152,
+        "discord:tams-test-1": 2097152
+      }
+    },
+    {
+      "mode": "simulated",
+      "scenario_id": "complete_relay_outage_with_direct_fallback",
+      "title": "Complete relay outage + direct R2 fallback",
+      "policy": "tams",
+      "completion_time_s": {
+        "n": 10,
+        "mean": 1.425184,
+        "std": 0.0,
+        "min": 1.425184,
+        "max": 1.425184,
+        "p50": 1.425184,
+        "p95": 1.425184,
+        "ci95_low": 1.425184,
+        "ci95_high": 1.425184,
+        "ci95_half": 0.0
+      },
+      "goodput_mbps": {
+        "n": 10,
+        "mean": 35.3159,
+        "std": 0.0,
+        "min": 35.3159,
+        "max": 35.3159,
+        "p50": 35.3159,
+        "p95": 35.3159,
+        "ci95_low": 35.3159,
+        "ci95_high": 35.3159,
+        "ci95_half": 0.0
+      },
+      "retries": {
+        "n": 10,
+        "mean": 4.0,
+        "std": 0.0,
+        "min": 4.0,
+        "max": 4.0,
+        "p50": 4.0,
+        "p95": 4.0,
+        "ci95_low": 4.0,
+        "ci95_high": 4.0,
+        "ci95_half": 0.0
+      },
+      "first_success_after_disruption_s": {
+        "n": 10,
+        "mean": 0.629288,
+        "std": 0.0,
+        "min": 0.629288,
+        "max": 0.629288,
+        "p50": 0.629288,
+        "p95": 0.629288,
+        "ci95_low": 0.629288,
+        "ci95_high": 0.629288,
+        "ci95_half": 0.0
+      },
+      "shared_failure_detected": false,
+      "per_route_bytes_sample": {
+        "r2:tams-r2-1": 4980736,
+        "discord:tams-test-1": 786432,
+        "discord:tams-test-2": 524288
+      }
+    }
+  ],
+  "local_http": [
+    {
+      "mode": "actual_local_http",
+      "case": "shared_relay_cap",
+      "shared_cap_mbps": 20.0,
+      "file_size_bytes": 786432,
+      "upload_time_s": 0.5089,
+      "aggregate_upload_mbps": 12.362,
+      "retries": 0,
+      "per_route_useful_bytes": {
+        "r2:tams-r2-1": 393216,
+        "discord:tams-test-2": 262144,
+        "discord:tams-test-1": 131072
+      },
+      "shared_relay_outage_hits": 0,
+      "shared_failure_detected": false,
+      "verified_sha256": true
+    },
+    {
+      "mode": "actual_local_http",
+      "case": "relay_slowdown",
+      "shared_cap_mbps": 20.0,
+      "file_size_bytes": 786432,
+      "upload_time_s": 0.6891,
+      "aggregate_upload_mbps": 9.129,
+      "retries": 0,
+      "per_route_useful_bytes": {
+        "r2:tams-r2-1": 327680,
+        "discord:tams-test-2": 262144,
+        "discord:tams-test-1": 196608
+      },
+      "shared_relay_outage_hits": 0,
+      "shared_failure_detected": false,
+      "verified_sha256": true
+    },
+    {
+      "mode": "actual_local_http",
+      "case": "single_upstream_outage",
+      "shared_cap_mbps": 20.0,
+      "file_size_bytes": 786432,
+      "upload_time_s": 0.4649,
+      "aggregate_upload_mbps": 13.532,
+      "retries": 5,
+      "per_route_useful_bytes": {
+        "r2:tams-r2-1": 786432
+      },
+      "shared_relay_outage_hits": 0,
+      "shared_failure_detected": false,
+      "verified_sha256": true
+    },
+    {
+      "mode": "actual_local_http",
+      "case": "all_relayed_outage",
+      "shared_cap_mbps": 20.0,
+      "file_size_bytes": 786432,
+      "upload_time_s": 1.0125,
+      "aggregate_upload_mbps": 6.214,
+      "retries": 7,
+      "per_route_useful_bytes": {
+        "r2:tams-r2-1": 327680,
+        "discord:tams-test-1": 262144,
+        "discord:tams-test-2": 196608
+      },
+      "shared_relay_outage_hits": 7,
+      "shared_failure_detected": true,
+      "verified_sha256": true
+    },
+    {
+      "mode": "actual_local_http",
+      "case": "hybrid_direct_fallback",
+      "shared_cap_mbps": 20.0,
+      "file_size_bytes": 786432,
+      "upload_time_s": 0.2743,
+      "aggregate_upload_mbps": 22.935,
+      "retries": 0,
+      "per_route_useful_bytes": {
+        "r2:tams-r2-1": 655360,
+        "discord:tams-test-2": 65536,
+        "discord:tams-test-1": 65536
+      },
+      "shared_relay_outage_hits": 4,
+      "shared_failure_detected": false,
+      "verified_sha256": true
+    }
+  ]
+}

@@ -10,7 +10,7 @@
 **Legal & Disclaimer:** [LICENSE](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/LICENSE) · [THIRD_PARTY_LICENSES.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/THIRD_PARTY_LICENSES.md) · [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md) · **Relay Guide:** [relay_deployment_guide.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/docs/relay_deployment_guide.md)
 
 > [!IMPORTANT]
-> **Updated release staged at `dist/tams-desktop-1.2.0-windows-exe-v2/` (includes Backend Relay client + unified purple Adaptive Studio UI).** The earlier `dist/tams-desktop-1.2.0-windows-exe/TAMS.exe` was running on the host (PIDs `18672`/`28484`) and left untouched with its matching manifest/checksums; close it and swap (or upload from `dist/tams-desktop-1.2.0-windows-exe-v2/`). Existing ZIP releases (`tams-desktop-1.0.0-windows*`, `tams-desktop-1.1.0-windows*`) were preserved unchanged. The binary is **unsigned**; verify `SHA256SUMS.txt` and read [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md) before publishing or running.
+> **Latest release staged at `dist/tams-desktop-1.2.0-windows-exe-v3/` (adds 180 s relay read/write timeouts and 3× bounded transient download retries for large Telegram/relay chunks).** Prior `dist/tams-desktop-1.2.0-windows-exe-v2/` was running on the host and left untouched with its matching manifest/checksums. Existing ZIP releases (`tams-desktop-1.0.0-windows*`, `tams-desktop-1.1.0-windows*`) were preserved unchanged. The binary is **unsigned**; verify `SHA256SUMS.txt` and read [DISCLAIMER.md](file:///c:/Users/login/Desktop/TAMS-Overlay-Scheduler/DISCLAIMER.md) before publishing or running.
 
 ### 1.1 Toolchain, Runtime Dependency & Offline Fallback
 
@@ -23,15 +23,15 @@
 
 ### 1.2 Promoted Release Artifacts, Checksums & PE Metadata
 
-- **Updated release directory (staged):** `dist/tams-desktop-1.2.0-windows-exe-v2/` *(source candidate: `C:\Users\login\AppData\Local\Temp\tams_exe_candidate_1.2.0_20261226_210739`; embedded default relay URL: `https://tams-relay.tams-relay-app.workers.dev` — zero secrets bundled)*
-- **Executable:** `TAMS.exe` (`16,806,999` bytes / `16.0 MiB`, **unsigned**)
+- **Latest release directory (staged):** `dist/tams-desktop-1.2.0-windows-exe-v3/` *(source candidate: `C:\Users\login\AppData\Local\Temp\tams_exe_candidate_1.2.0_20261226_213743`; embedded default relay URL: `https://tams-relay.tams-relay-app.workers.dev` — zero secrets bundled)*
+- **Executable:** `TAMS.exe` (`16,808,557` bytes / `16.0 MiB`, **unsigned**)
 - **PE VersionInfo:** `ProductName=TAMS Desktop`, `ProductVersion=1.2.0`, `FileVersion=1.2.0.0`, `FileDescription=TAMS Overlay Scheduler Desktop`, `OriginalFilename=TAMS.exe`
 - **Archive audit (`CArchiveReader`):** `76` TOC entries (incl. `relay_config.json`), `0` forbidden hits, `0` missing required entries; `tams.adapters.relay_adapter` verified inside `PYZ.pyz`.
 - **Included release files & SHA-256 (`SHA256SUMS.txt`):**
-  - `BUILD_MANIFEST.json`: `0eb6f30ddd8df29c2132c63fab651e00d50309b9e0ccc96cb126f65b4264b9f5`
+  - `BUILD_MANIFEST.json`: `e832b1629db00f0f26b1eb5021c3597a5a59b65b947e3961a67c9ba90c1cab09`
   - `DISCLAIMER.md`: `b3274b1f8f8480c2e9bb18b27a6b139470bae46689732acc406da8d4fb7abe33`
   - `LICENSE`: `fff6c92a4435c0ddf35c85799941dbd7c32fcd865410b718a8ebeee826b3a75b`
-  - `TAMS.exe`: `d2b6d3aab7f5d7f5a7c768e3e1b63acff8339836e4855c974e15c6ece3dcac58`
+  - `TAMS.exe`: `e3589ff117bf83352e87f4e6807ad55a2485c616514f5745f22c8195a5f5361f`
   - `THIRD_PARTY_LICENSES.txt`: `1dc3cabde9c1fd9a9a94bcbe58bd354e792df50eec6bb2d37cb58e099878c86f`
 
 ### 1.3 Brand Assets & Startup Animation

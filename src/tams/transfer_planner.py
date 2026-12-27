@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tams.replication import evaluate_placement_coverage
 from tams.security import redact_secrets
 from tams.settings import PROVIDER_MAX_CHUNK_BYTES
 
@@ -338,6 +339,8 @@ def build_transfer_plan(
     chunk_size_bytes: int,
     policy: str = "tams",
     replication_factor: int = 1,
+    replication_policy: str = "default",
+    relay_url: str = "",
     verify_round_trip: bool = False,
     history_rows: list[dict[str, Any]] | None = None,
     free_disk_bytes: int | None = None,
@@ -428,6 +431,22 @@ def build_transfer_plan(
             f"chunks can be stored on at most {len(eligible)} distinct route(s)."
         )
 
+    avail_lookup = {str(d.get("id", "")).strip(): d for d in (available_destinations or []) if d.get("id")}
+    enriched_eligible = [
+        {**e, "via_relay": bool(avail_lookup.get(e["id"], {}).get("via_relay"))}
+        for e in eligible
+    ]
+    replication_coverage = evaluate_placement_coverage(
+        enriched_eligible,
+        replication_factor=eff_replication,
+        replication_policy=replication_policy,
+        relay_url=relay_url,
+    )
+    if replication_coverage["blocking_error"]:
+        blocking_errors.append(replication_coverage["blocking_error"])
+    elif replication_coverage["warning"]:
+        warnings.append(replication_coverage["warning"])
+
     ref_dests = eligible if eligible else ineligible
     mode = (
         "mock"
@@ -489,10 +508,12 @@ def build_transfer_plan(
         "disk": disk,
         "warnings": warnings,
         "blocking_errors": blocking_errors,
+        "replication_coverage": replication_coverage,
         "advanced": {
             "policy": norm_policy,
             "policy_description": _POLICY_DESCRIPTIONS[norm_policy],
-            "replication_factor": eff_replication,
+            "replication_factor": replication_coverage["required_replication_factor"],
+            "replication_policy": replication_coverage["policy"],
             "verify_round_trip": bool(verify_round_trip),
             "effective_max_chunk_bytes": effective_max_chunk,
             "historical_sample_count": duration["sample_count"],
